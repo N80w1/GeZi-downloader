@@ -89,6 +89,7 @@ namespace GeZi
         public int ThreadsUc { get; set; } = 0;
         public int ThreadsAliyun { get; set; } = 0;
         public int ThreadsXunlei { get; set; } = 0;
+        public int ThreadsBaidu { get; set; } = 0;
 
         /// <summary>
         /// 目标在<b>机械盘</b>时的连接数上限（= 同时进行的 Range 请求数）。
@@ -299,6 +300,9 @@ namespace GeZi
 
         /// <summary>迅雷云盘 pan_token（Authorization: Bearer 后面的那段）。</summary>
         public string XunleiPanToken { get; set; } = "";
+
+        /// <summary>百度网盘登录 Cookie（含 BDUSS），DPAPI 加密保存。</summary>
+        public string BaiduCookie { get; set; } = "";
 
         /// <summary>
         /// 阿里云盘设备 ID（32 hex）。
@@ -582,6 +586,7 @@ namespace GeZi
             s.AliyunRefreshToken = SecretProtector.Unprotect(s.AliyunRefreshToken);
             s.AliyunAccessToken = SecretProtector.Unprotect(s.AliyunAccessToken);
             s.XunleiPanToken = SecretProtector.Unprotect(s.XunleiPanToken);
+            s.BaiduCookie = SecretProtector.Unprotect(s.BaiduCookie);
             s.XunleiCaptchaToken = SecretProtector.Unprotect(s.XunleiCaptchaToken);
             s.XunleiRefreshToken = SecretProtector.Unprotect(s.XunleiRefreshToken);
             // 网页登录那套 refresh_token 同样是长期凭证，一样加密。
@@ -659,6 +664,7 @@ namespace GeZi
             string rawAliToken = s.AliyunRefreshToken;
             string rawAliAccess = s.AliyunAccessToken;
             string rawXlToken = s.XunleiPanToken;
+            string rawBaiduCookie = s.BaiduCookie;
             string rawXlCaptcha = s.XunleiCaptchaToken;
             string rawXlRefresh = s.XunleiRefreshToken;
             string rawXlWebRefresh = s.XunleiWebRefreshToken;
@@ -671,6 +677,7 @@ namespace GeZi
                 s.AliyunRefreshToken = SecretProtector.Protect(rawAliToken);
                 s.AliyunAccessToken = SecretProtector.Protect(rawAliAccess);
                 s.XunleiPanToken = SecretProtector.Protect(rawXlToken);
+                s.BaiduCookie = SecretProtector.Protect(rawBaiduCookie);
                 s.XunleiCaptchaToken = SecretProtector.Protect(rawXlCaptcha);
                 s.XunleiRefreshToken = SecretProtector.Protect(rawXlRefresh);
                 s.XunleiWebRefreshToken = SecretProtector.Protect(rawXlWebRefresh);
@@ -706,6 +713,7 @@ namespace GeZi
                 s.AliyunRefreshToken = rawAliToken;
                 s.AliyunAccessToken = rawAliAccess;
                 s.XunleiPanToken = rawXlToken;
+                s.BaiduCookie = rawBaiduCookie;
                 s.XunleiCaptchaToken = rawXlCaptcha;
                 s.XunleiRefreshToken = rawXlRefresh;
                 s.XunleiWebRefreshToken = rawXlWebRefresh;

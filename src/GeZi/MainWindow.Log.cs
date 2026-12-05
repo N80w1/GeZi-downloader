@@ -259,6 +259,7 @@ namespace GeZi
                 case PanKind.Uc: want = 256; break;
                 case PanKind.Aliyun: want = 64; break;
                 case PanKind.Xunlei: want = 16; break;
+                case PanKind.Baidu: want = 16; break;
                 default: want = 512; break; // 夸克
             }
             int cap = MaxParallelFor(kind);
@@ -274,6 +275,7 @@ namespace GeZi
                 case PanKind.Uc: return _settings.ThreadsUc;
                 case PanKind.Aliyun: return _settings.ThreadsAliyun;
                 case PanKind.Xunlei: return _settings.ThreadsXunlei;
+                case PanKind.Baidu: return _settings.ThreadsBaidu;
                 default: return _settings.ThreadsQuark;
             }
         }
@@ -312,6 +314,8 @@ namespace GeZi
                     return 8L * 1024;
                 case PanKind.Xunlei:
                     return 16L * 1024;
+                case PanKind.Baidu:
+                    return 8L * 1024;
                 default:
                     return 16L * 1024;   // 夸克：按连接限速，保持原判据
             }
@@ -704,10 +708,11 @@ namespace GeZi
                 {
                     // 🚨 2026-11-07：全局并发下拉已删，这里改成报四家**实际生效**的连接数，
                     //    否则诊断包里那个数已经不是"当前生效值"，排查时会误导。
-                    new KeyValuePair<string, string>("并发连接数（夸克/UC/阿里/迅雷）",
-                        string.Format("{0} / {1} / {2} / {3}",
+                    new KeyValuePair<string, string>("并发连接数（夸克/UC/阿里/迅雷/百度）",
+                        string.Format("{0} / {1} / {2} / {3} / {4}",
                             ThreadsFor(PanKind.Quark), ThreadsFor(PanKind.Uc),
-                            ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei))),
+                            ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei),
+                            ThreadsFor(PanKind.Baidu))),
                     new KeyValuePair<string, string>("同时下载任务数", _settings.ConcurrentTasks.ToString()),
                     new KeyValuePair<string, string>("下载目录", _settings.OutDir ?? ""),
                     // 2026-11-01（方案 B）：设置页的分片根目录输入框已删除，
@@ -731,7 +736,7 @@ namespace GeZi
                 info.Add(new KeyValuePair<string, string>("当前网盘",
                     IsLoggedInAny ? PanUrlParser.DisplayNameOf(_activeKind) : "(未登录)"));
                 info.Add(new KeyValuePair<string, string>("当前模式", ShareMode ? "分享链接" : "我的网盘"));
-                foreach (var k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei })
+                foreach (var k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu })
                 {
                     string state;
                     try

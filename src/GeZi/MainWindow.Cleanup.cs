@@ -145,22 +145,30 @@ namespace GeZi
         /// 任务终态清理入口：按目标路径找到对应条目并清理它的临时转存。
         /// 用后即摘，避免字典常驻。
         /// </summary>
-        private async Task CleanupStoredForDestAsync(string dest)
+        private async Task CleanupStoredForDestAsync(string dest, bool completed)
         {
             if (string.IsNullOrEmpty(dest)) return;
             DownloadItem item;
             if (!_itemByDest.TryGetValue(dest, out item)) return;
             _itemByDest.Remove(dest);
-            await CleanupStoredForItemAsync(item).ConfigureAwait(true);
+            await CleanupStoredForItemAsync(item, completed).ConfigureAwait(true);
         }
 
         /// <summary>
         /// 任务终态清理：删掉这个任务为取链而转存的所有副本。
         /// 失败只记日志 —— 清理是收尾工作，绝不能因此把已完成的任务标成失败。
         /// </summary>
-        private async Task CleanupStoredForItemAsync(DownloadItem item)
+        private async Task CleanupStoredForItemAsync(DownloadItem item, bool completed)
         {
             if (item == null || item.StoredIds.Count == 0) return;
+
+            // 百度转存文件是续传重取直链的来源：失败/取消时必须保留，
+            // 只有下载完成才删除。记账与日志也保留，启动兜底同样跳过百度。
+            if (item.StoredKind == PanKind.Baidu && !completed)
+            {
+                LogDetail("已保留百度网盘转存文件 " + item.StoredIds.Count + " 个，以便续传时复用");
+                return;
+            }
 
             // 🚨🚨 2026-11-02 修「设置里的『下载完成后自动清理转存文件』对阿里/迅雷无效」。
             //
@@ -241,6 +249,8 @@ namespace GeZi
 
             foreach (var kv in byKind)
             {
+                // 百度转存文件可能仍被未完成任务续传复用，启动兜底不删除。
+                if (kv.Key == PanKind.Baidu) continue;
                 IPanProvider provider = ResolveProviderForCleanup(kv.Key);
                 if (provider == null) continue;   // 这家还没登录，留着下次再清
                 try

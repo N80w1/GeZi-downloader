@@ -335,6 +335,7 @@ namespace GeZi
                     case PanKind.Uc: return "UC网盘";
                     case PanKind.Aliyun: return "阿里云盘";
                     case PanKind.Xunlei: return "迅雷云盘";
+                    case PanKind.Baidu: return "百度网盘";
                     default: return "夸克网盘";
                 }
             }
@@ -546,6 +547,8 @@ namespace GeZi
                 // 不能只看 ShareMode —— 自有网盘下阿里时 _client 是 null，
                 // ShareClient 会回落到残留的 _shareClient（可能是夸克），把夸克 Cookie 发出去。
                 PanKind kind = DownloadPanKind;
+                if (kind == PanKind.Baidu)
+                    return _settings == null ? "" : (_settings.BaiduCookie ?? "");
                 if (kind == PanKind.Aliyun || kind == PanKind.Xunlei) return "";
                 // ⚠️ 用 ShareClient 而不是 _client：UC 分享时真正取链的客户端是
                 //    _shareClient（带 UC Cookie），_client 可能挂着**夸克**账号 ——
@@ -584,7 +587,7 @@ namespace GeZi
         /// </summary>
         private bool UsesProvider
         {
-            get { return _panKind == PanKind.Aliyun || _panKind == PanKind.Xunlei; }
+            get { return _panKind == PanKind.Aliyun || _panKind == PanKind.Xunlei || _panKind == PanKind.Baidu; }
         }
 
 
@@ -1006,12 +1009,13 @@ namespace GeZi
                     : (_settings.ActivePanKind == (int)PanKind.Uc ? PanKind.Uc
                         : _settings.ActivePanKind == (int)PanKind.Aliyun ? PanKind.Aliyun
                         : _settings.ActivePanKind == (int)PanKind.Xunlei ? PanKind.Xunlei
+                        : _settings.ActivePanKind == (int)PanKind.Baidu ? PanKind.Baidu
                         : PanKind.Quark);
 
                 var order = new List<PanKind>
                 {
                     want,
-                    PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei,
+                    PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu,
                 };
 
                 PanKind pick = PanKind.Quark;
@@ -1046,6 +1050,7 @@ namespace GeZi
                                         ? "xlrt:" + _settings.XunleiRefreshToken
                                         : null));
                             break;
+                        case PanKind.Baidu: c = _settings.BaiduCookie; break;
                         default: c = _settings.Cookie; break;
                     }
                     if (!string.IsNullOrEmpty(c))
@@ -1068,7 +1073,7 @@ namespace GeZi
                     UpdateAccountCard(string.IsNullOrEmpty(_settings.Who) ? null : _settings.Who, 0, 0);
                     LogDetail("正在校验登录态…");
                     // 记下这个任务：续传前要等它（见 EnsureClientForResumeAsync）。
-                    _startupLoginTask = pick == PanKind.Aliyun || pick == PanKind.Xunlei
+                    _startupLoginTask = pick == PanKind.Aliyun || pick == PanKind.Xunlei || pick == PanKind.Baidu
                         ? ApplyProviderLoginAsync(pick, cred)
                         : ApplyLoginAsync(cred, pick);
 

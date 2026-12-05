@@ -256,6 +256,7 @@ namespace GeZi
                 case PanKind.Uc: OnUcWebLogin(this, new RoutedEventArgs()); break;
                 case PanKind.Aliyun: OnAliyunWebLogin(this, new RoutedEventArgs()); break;
                 case PanKind.Xunlei: OnXunleiWebLogin(this, new RoutedEventArgs()); break;
+                case PanKind.Baidu: OnBaiduWebLogin(this, new RoutedEventArgs()); break;
             }
         }
 
@@ -482,6 +483,8 @@ namespace GeZi
                 // 阿里：用户未提供，保持官网首页（注册入口在那里）
                 case PanKind.Aliyun:
                     return "https://www.alipan.com/";
+                case PanKind.Baidu:
+                    return "https://pan.baidu.com/";
                 default:
                     return "https://pan.quark.cn/";
             }
@@ -533,6 +536,13 @@ namespace GeZi
         }
 
 
+        /// <summary>百度网盘内嵌登录：登录后自动捕获 BDUSS Cookie 并校验。</summary>
+        private void OnBaiduWebLogin(object sender, RoutedEventArgs e)
+        {
+            OpenProviderWebLogin(PanKind.Baidu);
+        }
+
+
         /// <summary>
         /// 阿里 / 迅雷共用的内嵌登录入口。
         /// <para>
@@ -558,7 +568,8 @@ namespace GeZi
                         // sub + device_id + captcha_token），先把 refresh_token 那几个
                         // 存下来，输入框里只显示 access_token —— 用户看到的就是一个令牌。
                         string shown = kind == PanKind.Xunlei ? ConsumeXunleiRecord(token) : token;
-                        var box = kind == PanKind.Aliyun ? AliyunTokenBox : XunleiTokenBox;
+                        var box = kind == PanKind.Aliyun ? AliyunTokenBox
+                            : (kind == PanKind.Baidu ? BaiduCookieBox : XunleiTokenBox);
                         if (box != null)
                             box.Text = shown;
                         ApplySettings();

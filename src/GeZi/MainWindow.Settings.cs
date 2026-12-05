@@ -367,6 +367,7 @@ namespace GeZi
                             ? "at:" + _settings.AliyunAccessToken
                             : "");
                     XunleiTokenBox.Text = _settings.XunleiPanToken ?? "";
+                    BaiduCookieBox.Text = _settings.BaiduCookie ?? "";
                     // ⚠️ 不再回填 x-captcha-token：登录页已删掉那个输入框
                     //    （XunleiClient.InitCaptchaAsync() 会自动申请，见 AGENTS.md 10.3）。
                     //    _settings.XunleiCaptchaToken 字段保留，只作为自动申请失败时的历史兜底。
@@ -466,6 +467,7 @@ namespace GeZi
             AddPerPanRow(rows, boxes, presets, PanKind.Uc, "UC 网盘", "单 IP 总带宽约 7~8 MB/s");
             AddPerPanRow(rows, boxes, presets, PanKind.Aliyun, "阿里云盘", "单 IP 约 2.5 MB/s 硬限速");
             AddPerPanRow(rows, boxes, presets, PanKind.Xunlei, "迅雷云盘", "超过 16 条会大面积 503");
+            AddPerPanRow(rows, boxes, presets, PanKind.Baidu, "百度网盘", "非会员限速严重，默认 16 条");
 
             var card = DialogChrome.Card(rows);
             Grid.SetRow(card, 1);
@@ -581,6 +583,7 @@ namespace GeZi
                 case PanKind.Uc: _settings.ThreadsUc = value; break;
                 case PanKind.Aliyun: _settings.ThreadsAliyun = value; break;
                 case PanKind.Xunlei: _settings.ThreadsXunlei = value; break;
+                case PanKind.Baidu: _settings.ThreadsBaidu = value; break;
                 default: _settings.ThreadsQuark = value; break;
             }
             ApplySettings();
@@ -629,6 +632,7 @@ namespace GeZi
             if (_settings.ThreadsUc > ceiling) { _settings.ThreadsUc = ceiling; clamped = true; }
             if (_settings.ThreadsAliyun > ceiling) { _settings.ThreadsAliyun = ceiling; clamped = true; }
             if (_settings.ThreadsXunlei > ceiling) { _settings.ThreadsXunlei = ceiling; clamped = true; }
+            if (_settings.ThreadsBaidu > ceiling) { _settings.ThreadsBaidu = ceiling; clamped = true; }
 
             // 🚨 不回写 _settings.Threads（2026-11-07 红线）：它只是「未单独配置」时的回落基准，
             //    被 SpeedTier 的 ceiling 通过 MaxParallelFor 再夹一道就够了。
@@ -840,6 +844,7 @@ namespace GeZi
                         }
                     }
                     _settings.XunleiPanToken = (XunleiTokenBox.Text ?? "").Trim();
+                    _settings.BaiduCookie = (BaiduCookieBox.Text ?? "").Trim();
                     // x-captcha-token 输入框已删除，这里不再写 _settings.XunleiCaptchaToken：
                     // 自动申请的 token 由 XunleiClient 内部持有，不落盘（临时、5 分钟过期）。
                 }
@@ -853,9 +858,10 @@ namespace GeZi
                 // 🚨 2026-11-07：日志改用**各网盘实际生效值**，不再报那个已被删除的全局值。
                 //    这样用户改完设置看日志就能直接核对「我设的到底生效没有」。
                 Log(string.Format(
-                    "设置已生效（并发：夸克 {0} / UC {1} / 阿里 {2} / 迅雷 {3} 路，同时下载 {4} 个）",
+                    "设置已生效（并发：夸克 {0} / UC {1} / 阿里 {2} / 迅雷 {3} / 百度 {4} 路，同时下载 {5} 个）",
                     ThreadsFor(PanKind.Quark), ThreadsFor(PanKind.Uc),
-                    ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei), conc));
+                    ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei),
+                    ThreadsFor(PanKind.Baidu), conc));
             }
             catch (Exception ex)
             {

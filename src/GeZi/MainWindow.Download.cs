@@ -1875,7 +1875,7 @@ namespace GeZi
                 // ⚠️ 只把**阿里 / 迅雷**分流出去。UC 不在此列：UC 与夸克同源，
                 //    走的就是下面这套夸克链路（只是 Cookie 与域名换成 UC 的，
                 //    见 OnParseClick 里 _shareClient 的构造），转存 / 免转存两条路都通。
-                if (_panKind == PanKind.Aliyun || _panKind == PanKind.Xunlei)
+                if (_panKind == PanKind.Aliyun || _panKind == PanKind.Xunlei || _panKind == PanKind.Baidu)
                 {
                     LogDetail("按「" + PanUrlParser.DisplayNameOf(_panKind) + "」的取链方式入队。");
                     return await NoSaveGetItemsAsync(files, ct);

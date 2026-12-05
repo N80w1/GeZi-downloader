@@ -641,6 +641,7 @@ namespace GeZi
             {
                 case PanKind.Aliyun: return "root";
                 case PanKind.Xunlei: return "";
+                case PanKind.Baidu: return "";
                 default: return "0";
             }
         }
@@ -898,6 +899,7 @@ namespace GeZi
                                 : (_settings.AliyunAccessToken ?? "");
                             break;
                         case PanKind.Xunlei: cred = _settings.XunleiPanToken ?? ""; break;
+                        case PanKind.Baidu: cred = _settings.BaiduCookie ?? ""; break;
                         default: cred = _settings.Cookie ?? ""; break;
                     }
                 }

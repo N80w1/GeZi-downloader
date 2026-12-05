@@ -31,6 +31,7 @@ using GeZi.Providers.Quark;
 using GeZi.Providers.Uc;
 using GeZi.Providers.Aliyun;
 using GeZi.Providers.Xunlei;
+using GeZi.Providers.Baidu;
 using GeZi.Providers.Shared;
 using GeZi.Providers.Qr;
 
@@ -428,6 +429,7 @@ namespace GeZi
                 // 停在老的 aliyundrive.com/sign/in 上会读不到令牌。
                 case PanKind.Aliyun: return "https://www.alipan.com/drive";
                 case PanKind.Xunlei: return "https://pan.xunlei.com/";
+                case PanKind.Baidu: return BaiduConstants.LoginUrl;
                 default: return "https://pan.quark.cn/";
             }
         }
@@ -1174,6 +1176,13 @@ namespace GeZi
                         "https://pan.xunlei.com",
                         "https://api-pan.xunlei.com",
                     };
+                case PanKind.Baidu:
+                    return new[]
+                    {
+                        "https://baidu.com",
+                        "https://pan.baidu.com",
+                        "https://passport.baidu.com",
+                    };
                 default:
                     return new[] { "https://pan.quark.cn" };
             }
@@ -1186,6 +1195,8 @@ namespace GeZi
                 case PanKind.Uc:
                     // 与 wenxi 一致：__pus 与 __puus 都存在即可（不做网络校验）
                     return UcDriveClient.LooksLikeCompleteUcCookie(cookie);
+                case PanKind.Baidu:
+                    return BaiduClient.LooksLikeCompleteBaiduCookie(cookie);
                 case PanKind.Quark:
                     // 夸克与 UC 同源（ucpro 后端），登录态同样是 __pus + __puus。
                     // 少了 __puus 就只是游客态，真实校验必然失败 —— 先在这里挡掉，
@@ -1245,6 +1256,8 @@ namespace GeZi
                     return UcConstants.CookiePus + " / " + UcConstants.CookiePuus;
                 case PanKind.Quark:
                     return UcConstants.CookiePus + " / " + QuarkConstants.LoginCookieKey;
+                case PanKind.Baidu:
+                    return BaiduConstants.CookieBduss;
                 default:
                     return "登录凭证";
             }
@@ -1257,6 +1270,12 @@ namespace GeZi
                 case PanKind.Uc:
                     using (var uc = new UcDriveClient(cookie))
                         return await uc.ValidateCookieAsync(cookie).ConfigureAwait(true);
+                case PanKind.Baidu:
+                    using (var bd = new BaiduClient(cookie))
+                    {
+                        var (bok, bnick) = await bd.ValidateAsync().ConfigureAwait(true);
+                        return (bok, bok ? bnick : "", bok ? "" : bd.LastError);
+                    }
                 case PanKind.Quark:
                     // 夸克走 QuarkClient.ValidateAsync：它先试 account/info（.NET 连不上
                     // pan.quark.cn，会被 TLS 指纹 RST），失败后自动回退到 ListDirAsync，

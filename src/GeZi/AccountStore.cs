@@ -175,6 +175,7 @@ namespace GeZi
                 case 1: return "uc";
                 case 2: return "aliyun";
                 case 3: return "xunlei";
+                case 4: return "baidu";
                 default: return "quark";
             }
         }
@@ -321,7 +322,7 @@ namespace GeZi
                     //   ⚠️ 只对阿里/迅雷这类「凭证会轮换」的网盘生效；
                     //      夸克/UC 的 __pus/__uid 指纹是稳定的，走原来的精确查重。
                     if (fp.StartsWith("raw:", StringComparison.Ordinal)
-                        && (panKind == (int)PanKind.Aliyun || panKind == (int)PanKind.Xunlei))
+                        && (panKind == (int)PanKind.Aliyun || panKind == (int)PanKind.Xunlei || panKind == (int)PanKind.Baidu))
                     {
                         try
                         {
@@ -667,6 +668,7 @@ namespace GeZi
                         kinds.Add((int)PanKind.Uc);
                         kinds.Add((int)PanKind.Aliyun);
                         kinds.Add((int)PanKind.Xunlei);
+                        kinds.Add((int)PanKind.Baidu);
                     }
 
                     foreach (int k in kinds)
@@ -784,7 +786,7 @@ namespace GeZi
                     int dash = bare.IndexOf('-');
                     int parsed;
                     if (int.TryParse(bare.Substring(0, dash), out parsed) &&
-                        parsed >= (int)PanKind.Quark && parsed <= (int)PanKind.Xunlei)
+                        parsed >= (int)PanKind.Quark && parsed <= (int)PanKind.Baidu)
                         kind = parsed;
                     if (string.IsNullOrEmpty(key))
                         key = bare.Substring(dash + 1);
@@ -1023,7 +1025,7 @@ namespace GeZi
         /// </summary>
         public static void EnsurePrimaryFlags()
         {
-            foreach (PanKind k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei })
+            foreach (PanKind k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu })
             {
                 try { EnsurePrimaryForKind((int)k); }
                 catch { }

@@ -150,6 +150,8 @@ namespace GeZi
                     var x = _ownProvider as XunleiClient;
                     return x == null ? "" : (x.PanToken ?? "");
                 }
+                if (_activeKind == PanKind.Baidu)
+                    return _settings.BaiduCookie ?? "";
             }
             catch { }
             return "";
@@ -212,6 +214,7 @@ namespace GeZi
                 AliyunDeviceId = _settings.AliyunDeviceId ?? "",
                 AliyunDevicePrivateKey = _settings.AliyunDevicePrivateKey ?? "",
                 PanToken = _settings.XunleiPanToken ?? "",
+                BaiduCookie = _settings.BaiduCookie ?? "",
                 CaptchaToken = _settings.XunleiCaptchaToken ?? "",
                 // 设备标识优先取网页登录抓到的真实 deviceid，其次账号登录那套。
                 DeviceId = !string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
@@ -325,11 +328,19 @@ namespace GeZi
         }
 
 
+        private async void OnBaiduVerifyLogin(object sender, RoutedEventArgs e)
+        {
+            await VerifyProviderLoginAsync(PanKind.Baidu);
+        }
+
+
         /// <summary>阿里 / 迅雷共用的"验证登录态"：校验输入框里的令牌并设为当前账号。</summary>
         private async Task VerifyProviderLoginAsync(PanKind kind)
         {
-            var box = kind == PanKind.Aliyun ? AliyunTokenBox : XunleiTokenBox;
-            var btn = kind == PanKind.Aliyun ? AliyunVerifyBtn : XunleiVerifyBtn;
+            var box = kind == PanKind.Aliyun ? AliyunTokenBox
+                : (kind == PanKind.Baidu ? BaiduCookieBox : XunleiTokenBox);
+            var btn = kind == PanKind.Aliyun ? AliyunVerifyBtn
+                : (kind == PanKind.Baidu ? BaiduVerifyBtn : XunleiVerifyBtn);
             string token = box == null ? "" : (box.Text ?? "").Trim();
             string panName = PanUrlParser.DisplayNameOf(kind);
 
@@ -457,6 +468,11 @@ namespace GeZi
                     !string.IsNullOrWhiteSpace(_settings.XunleiPanToken), PanIsLive(PanKind.Xunlei),
                     PanAccountName(PanKind.Xunlei),
                     "", SavedTip, LoginEntryName + "或粘贴令牌");
+
+                ApplyPanCard(PanKind.Baidu, BaiduPanStatusText, BaiduPanHintText,
+                    !string.IsNullOrWhiteSpace(_settings.BaiduCookie), PanIsLive(PanKind.Baidu),
+                    PanAccountName(PanKind.Baidu),
+                    "", SavedTip, LoginEntryName + "或粘贴 Cookie");
             }
             catch { }
         }
@@ -577,6 +593,7 @@ namespace GeZi
                 if (key == "Uc" && UcCookieBox != null) UcCookieBox.Focus();
                 else if (key == "Aliyun" && AliyunTokenBox != null) AliyunTokenBox.Focus();
                 else if (key == "Xunlei" && XunleiTokenBox != null) XunleiTokenBox.Focus();
+                else if (key == "Baidu" && BaiduCookieBox != null) BaiduCookieBox.Focus();
             }
             catch { }
         }
@@ -599,6 +616,8 @@ namespace GeZi
                 AliyunPastePanel.Visibility = kind == "Aliyun" ? Visibility.Visible : Visibility.Collapsed;
             if (XunleiPastePanel != null)
                 XunleiPastePanel.Visibility = kind == "Xunlei" ? Visibility.Visible : Visibility.Collapsed;
+            if (BaiduPastePanel != null)
+                BaiduPastePanel.Visibility = kind == "Baidu" ? Visibility.Visible : Visibility.Collapsed;
 
             if (PanPasteRow != null)
                 PanPasteRow.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
@@ -610,6 +629,7 @@ namespace GeZi
                     : kind == "Uc" ? "UC 网盘 Cookie"
                     : kind == "Aliyun" ? "阿里云盘 refresh_token"
                     : kind == "Xunlei" ? "迅雷云盘 Bearer 令牌"
+                    : kind == "Baidu" ? "百度网盘 Cookie"
                     : "";
             }
         }
@@ -847,7 +867,7 @@ namespace GeZi
                 {
                     // 「全部账号」按网盘分节（夸克 → UC → 阿里 → 迅雷）。
                     // 混在一起时色块能区分，但账号一多还是得靠标题才扫得清。
-                    foreach (var kind in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei })
+                    foreach (var kind in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu })
                     {
                         var group = accounts.FindAll(x => x.PanKind == (int)kind);
                         if (group.Count == 0) continue;
@@ -1156,7 +1176,7 @@ namespace GeZi
                 PanKind accKind = (PanKind)acc.PanKind;
                 try
                 {
-                    if (accKind == PanKind.Aliyun || accKind == PanKind.Xunlei)
+                    if (accKind == PanKind.Aliyun || accKind == PanKind.Xunlei || accKind == PanKind.Baidu)
                         await ApplyProviderLoginAsync(accKind, acc.Cookie, true);
                     else
                         await ApplyLoginAsync(acc.Cookie, accKind);
@@ -1439,6 +1459,9 @@ namespace GeZi
                     break;
                 case PanKind.Xunlei:
                     _settings.XunleiPanToken = "";
+                    break;
+                case PanKind.Baidu:
+                    _settings.BaiduCookie = "";
                     break;
                 default:
                     _settings.Cookie = "";
@@ -1912,9 +1935,9 @@ namespace GeZi
         private async Task ApplyProviderLoginAsync(PanKind kind, string credential,
             bool notifyFailure = false)
         {
-            if (kind != PanKind.Aliyun && kind != PanKind.Xunlei)
+            if (kind != PanKind.Aliyun && kind != PanKind.Xunlei && kind != PanKind.Baidu)
             {
-                Log("内部错误：ApplyProviderLoginAsync 只处理阿里/迅雷。");
+                Log("内部错误：ApplyProviderLoginAsync 只处理阿里/迅雷/百度。");
                 return;
             }
 
@@ -2023,14 +2046,22 @@ namespace GeZi
                     }
                 }
 
-                provider = kind == PanKind.Aliyun
-                    ? (IPanProvider)(!string.IsNullOrEmpty(aliyunAt)
-                        ? new AliyunClient(null, null, null, aliyunAt,
-                            _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey)
-                        : new AliyunClient(aliyunRt, null, null, null,
-                            _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey))
-                    : (IPanProvider)AttachXunleiCaptcha(
-                        new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId));
+                if (kind == PanKind.Baidu)
+                {
+                    provider = PanProviderRegistry.Create(kind,
+                        new PanCredential { BaiduCookie = credential ?? "" });
+                }
+                else
+                {
+                    provider = kind == PanKind.Aliyun
+                        ? (IPanProvider)(!string.IsNullOrEmpty(aliyunAt)
+                            ? new AliyunClient(null, null, null, aliyunAt,
+                                _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey)
+                            : new AliyunClient(aliyunRt, null, null, null,
+                                _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey))
+                        : (IPanProvider)AttachXunleiCaptcha(
+                            new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId));
+                }
 
                 var (valid, nick) = await provider.ValidateAsync().ConfigureAwait(true);
 
@@ -2174,6 +2205,8 @@ namespace GeZi
                             _settings.AliyunDevicePrivateKey = aliClient.DevicePrivateKey;
                     }
                 }
+                else if (kind == PanKind.Baidu)
+                    _settings.BaiduCookie = credential;
                 else
                     _settings.XunleiPanToken = credential;
                 _settings.ActivePanKind = (int)kind;

@@ -2607,10 +2607,11 @@
                                     </Grid>
                                     <TextBlock Style="{StaticResource TertiaryText}" FontSize="11"
                                                TextWrapping="Wrap" Margin="0,0,0,14"
-                                               Text="四家可同时登录。登录失败可以重试，或点「登录账号」换一种方式。凭证只加密存在本机，不外传。"/>
+                                               Text="五家可同时登录。登录失败可以重试，或点「登录账号」换一种方式。凭证只加密存在本机，不外传。"/>
 
                                     <Grid>
                                         <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
@@ -2763,7 +2764,7 @@
                                         </Border>
 
                                         <!-- ④ 迅雷云盘 -->
-                                        <Border Grid.Column="3" Style="{StaticResource PanCardDivider}">
+                                        <Border Grid.Column="3" Style="{StaticResource PanCardDivider}" Margin="0,0,8,0">
                                             <StackPanel>
                                                 <Grid>
                                                     <TextBlock Text="迅雷云盘" FontSize="12" FontWeight="SemiBold"
@@ -2800,6 +2801,47 @@
                                                          位置改放「注册账号」。 -->
                                                     <Button Grid.Column="1" Content="注册账号"
                                                             Click="OnPanRegisterMenu" Tag="Xunlei"
+                                                            Style="{StaticResource GhostButton}"
+                                                            FontSize="11" Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                        <!-- ⑤ 百度网盘 -->
+                                        <Border Grid.Column="4" Style="{StaticResource PanCardDivider}">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <TextBlock Text="百度网盘" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock x:Name="BaiduPanStatusText" Text="未登录"
+                                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                               FontSize="11.5" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                </Grid>
+                                                <TextBlock x:Name="BaiduPanHintText" Text="内嵌登录或粘贴 Cookie"
+                                                           FontSize="11" Margin="0,4,0,0"
+                                                           LineHeight="15" LineStackingStrategy="BlockLineHeight"
+                                                           TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                <Button Content="账号列表"
+                                                        Click="OnOpenAccounts" Tag="Baidu"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        FontSize="11" Padding="8,4" Margin="0,6,0,0"
+                                                        HorizontalAlignment="Stretch"
+                                                        ToolTip="查看已登录的账号，切换或移除"/>
+                                                <Grid Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button Grid.Column="0" x:Name="BaiduWebLoginBtn" Content="登录账号"
+                                                            Click="OnBaiduWebLogin"
+                                                            Style="{StaticResource SecondaryButton}"
+                                                            FontSize="11" Padding="6,4"
+                                                            HorizontalAlignment="Stretch"
+                                                            ToolTip="在软件内打开百度网盘登录页"/>
+                                                    <Button Grid.Column="1" Content="注册账号"
+                                                            Click="OnPanRegisterMenu" Tag="Baidu"
                                                             Style="{StaticResource GhostButton}"
                                                             FontSize="11" Margin="6,0,0,0"
                                                             VerticalAlignment="Center"/>
@@ -2862,6 +2904,16 @@
                                                      ToolTip="粘贴迅雷云盘的 Bearer 令牌"/>
                                             <Button x:Name="XunleiVerifyBtn" Content="验证并登录"
                                                     Click="OnXunleiVerifyLogin"
+                                                    Style="{StaticResource PrimaryButton}"
+                                                    FontSize="11" Padding="12,5" Margin="0,8,0,0"
+                                                    HorizontalAlignment="Left"/>
+                                        </StackPanel>
+                                        <StackPanel x:Name="BaiduPastePanel" Visibility="Collapsed">
+                                            <TextBox x:Name="BaiduCookieBox" Style="{StaticResource AppTextBox}"
+                                                     LostFocus="OnSettingChanged" KeyDown="OnSettingKeyDown"
+                                                     ToolTip="登录 pan.baidu.com 后复制整串 Cookie（含 BDUSS）"/>
+                                            <Button x:Name="BaiduVerifyBtn" Content="验证并登录"
+                                                    Click="OnBaiduVerifyLogin"
                                                     Style="{StaticResource PrimaryButton}"
                                                     FontSize="11" Padding="12,5" Margin="0,8,0,0"
                                                     HorizontalAlignment="Left"/>

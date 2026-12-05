@@ -1380,7 +1380,7 @@ namespace GeZi
                 return PendingSource.OwnDrive;
 
             int kind = pi.PanKind;
-            if (kind == 2 || kind == 3)
+            if (kind == 2 || kind == 3 || kind == 4)
                 return PendingSource.ShareProvider;
 
             return string.IsNullOrEmpty(pi.SavedFid)
@@ -1589,7 +1589,7 @@ namespace GeZi
                             }
                         }
                         else if (src == PendingSource.OwnDrive
-                            && (p.PanKindValue == 2 || p.PanKindValue == 3))
+                            && (p.PanKindValue == 2 || p.PanKindValue == 3 || p.PanKindValue == 4))
                         {
                             // 阿里 / 迅雷的**自有网盘**任务：走 provider 的 GetOwnDownloadLinksAsync。
                             //
@@ -2013,7 +2013,7 @@ namespace GeZi
                 //   ⇒ 只有**阿里/迅雷**才走 provider；UC 必须和夸克一样走 QuarkClient。
                 //   ⚠️ 这条在 AGENTS.md 里写过（「UC 不是其他网盘，判据必须用 UsesProvider」），
                 //      我当时没查记忆，又踩了一遍。
-                if (!p.FromShare && (p.PanKind == 2 || p.PanKind == 3))
+                if (!p.FromShare && (p.PanKind == 2 || p.PanKind == 3 || p.PanKind == 4))
                 {
                     return await RefreshOwnLinkForPendingAsync(
                         (PanKind)p.PanKind, p.Fid, p.Token, ct).ConfigureAwait(false);
@@ -2236,6 +2236,10 @@ namespace GeZi
         /// </summary>
         private string PendingDownloadCookie(PanKind kind, QuarkClient quarkClient)
         {
+            // 百度直链首跳需要登录 Cookie；重定向到 CDN 后传输层会剥离跨域 Cookie。
+            if (kind == PanKind.Baidu)
+                return _settings == null ? "" : (_settings.BaiduCookie ?? "");
+
             // 阿里 / 迅雷：OSS 预签名直链不需要 Cookie，带了反而可能被判非法。
             if (kind != PanKind.Quark && kind != PanKind.Uc)
                 return "";
@@ -2287,6 +2291,24 @@ namespace GeZi
                 {
                     string dev = _settings.AliyunDeviceId ?? "";
                     return string.IsNullOrEmpty(dev) ? "" : "dev:" + dev;
+                }
+                if (kind == PanKind.Baidu)
+                {
+                    string bduss = "";
+                    foreach (var part in (_settings.BaiduCookie ?? "").Split(';'))
+                    {
+                        string p = part.Trim();
+                        int eq = p.IndexOf('=');
+                        if (eq > 0 && string.Equals(p.Substring(0, eq).Trim(), "BDUSS", StringComparison.OrdinalIgnoreCase))
+                        {
+                            bduss = p.Substring(eq + 1).Trim();
+                            break;
+                        }
+                    }
+                    if (string.IsNullOrEmpty(bduss)) return "";
+                    uint h = 2166136261;
+                    for (int i = 0; i < bduss.Length; i++) { h ^= bduss[i]; h *= 16777619; }
+                    return "bduss:x" + h.ToString("x8");
                 }
 
                 // 夸克/UC：__pus 是长期登录态（不轮换），StableCookieFingerprint 能提取稳定指纹。

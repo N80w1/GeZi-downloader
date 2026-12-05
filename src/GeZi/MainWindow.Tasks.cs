@@ -500,7 +500,7 @@ namespace GeZi
                 string destForCleanup = item.Job.Dest;
                 Dispatcher.BeginInvoke(new Action(async () =>
                 {
-                    await CleanupStoredForDestAsync(destForCleanup);
+                    await CleanupStoredForDestAsync(destForCleanup, u.State == JobState.Completed);
                 }));
             }
 
@@ -982,7 +982,7 @@ namespace GeZi
                 {
                     // 逐家读各自子目录：LoadAll(kind) 只打开那一家的文件，
                     // 绝不会把别家账号算进来。
-                    foreach (var k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei })
+                    foreach (var k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu })
                     {
                         var one = AccountStore.LoadAll(k);
                         if (one.Count > 0)
@@ -991,7 +991,7 @@ namespace GeZi
                 }
                 catch { }
 
-                var kinds = new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei };
+                var kinds = new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu };
                 for (int i = 0; i < kinds.Length; i++)
                 {
                     AccountProfile acc;
@@ -1028,7 +1028,7 @@ namespace GeZi
                 // 页签专用样式：hover 只提亮字色、不铺底色
                 // （GhostButton 的近白底会盖住下方 2px 的 DrivePanThumb 滑块）
                 var tabStyle = TryFindResource("DrivePanTabButton") as Style;
-                var kinds = new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei };
+                var kinds = new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu };
                 for (int i = 0; i < kinds.Length; i++)
                 {
                     var kind = kinds[i];
@@ -1295,7 +1295,7 @@ namespace GeZi
 
             if (acc != null)
             {
-                if (kind == PanKind.Aliyun || kind == PanKind.Xunlei)
+                if (kind == PanKind.Aliyun || kind == PanKind.Xunlei || kind == PanKind.Baidu)
                     await ApplyProviderLoginAsync(kind, acc.Cookie);
                 else
                     await ApplyLoginAsync(acc.Cookie, kind);
@@ -1324,6 +1324,9 @@ namespace GeZi
                 case PanKind.Xunlei:
                     cred = _settings.XunleiPanToken;
                     break;
+                case PanKind.Baidu:
+                    cred = _settings.BaiduCookie;
+                    break;
                 default:
                     cred = _settings.Cookie;
                     break;
@@ -1331,7 +1334,7 @@ namespace GeZi
             if (string.IsNullOrWhiteSpace(cred))
                 return false;
 
-            if (kind == PanKind.Aliyun || kind == PanKind.Xunlei)
+            if (kind == PanKind.Aliyun || kind == PanKind.Xunlei || kind == PanKind.Baidu)
                 await ApplyProviderLoginAsync(kind, cred);
             else
                 await ApplyLoginAsync(cred, kind);
@@ -1610,6 +1613,8 @@ namespace GeZi
                         : (_settings.AliyunAccessToken ?? "");
                 case PanKind.Xunlei:
                     return _settings.XunleiPanToken ?? "";
+                case PanKind.Baidu:
+                    return _settings.BaiduCookie ?? "";
                 default:
                     return _client != null && !string.IsNullOrEmpty(_client.CookieStr)
                         ? _client.CookieStr
@@ -1629,6 +1634,8 @@ namespace GeZi
                         || !string.IsNullOrWhiteSpace(_settings.AliyunAccessToken);
                 case PanKind.Xunlei:
                     return !string.IsNullOrWhiteSpace(_settings.XunleiPanToken);
+                case PanKind.Baidu:
+                    return !string.IsNullOrWhiteSpace(_settings.BaiduCookie);
                 default:
                     return !string.IsNullOrWhiteSpace(_settings.Cookie);
             }
@@ -1909,7 +1916,7 @@ namespace GeZi
             {
                 var kinds = onlyKind.HasValue
                     ? new[] { onlyKind.Value }
-                    : new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei };
+                    : new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu };
                 foreach (var kind in kinds)
                 {
                     try
@@ -2003,6 +2010,7 @@ namespace GeZi
                                                  : kind == PanKind.Aliyun
                                                     ? (!string.IsNullOrEmpty(_settings.AliyunRefreshToken)
                                                         ? _settings.AliyunRefreshToken : _settings.AliyunAccessToken)
+                                                    : kind == PanKind.Baidu ? _settings.BaiduCookie
                                                     : _settings.XunleiPanToken;
                                     AccountStore.UpdateNickByCookie((int)kind, plain, nick);
                                 }
@@ -2093,6 +2101,7 @@ namespace GeZi
                 case PanKind.Uc: c = Color.FromRgb(0xF0, 0xA0, 0x20); break;
                 case PanKind.Aliyun: c = Color.FromRgb(0xFF, 0x7A, 0x45); break;
                 case PanKind.Xunlei: c = Color.FromRgb(0x2B, 0x7F, 0xFF); break;
+                case PanKind.Baidu: c = Color.FromRgb(0x30, 0x6E, 0xFF); break;
                 default: c = Color.FromRgb(0x4F, 0x6B, 0xED); break;
             }
             return new SolidColorBrush(c);
@@ -2107,6 +2116,7 @@ namespace GeZi
                 case PanKind.Uc: return "UC";
                 case PanKind.Aliyun: return "阿";
                 case PanKind.Xunlei: return "迅";
+                case PanKind.Baidu: return "百";
                 default: return "夸";
             }
         }

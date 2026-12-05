@@ -842,7 +842,7 @@ namespace GeZi
             if (!FromShare)
                 return PendingSource.OwnDrive;
 
-            if (PanKindValue == 2 || PanKindValue == 3)
+            if (PanKindValue == 2 || PanKindValue == 3 || PanKindValue == 4)
                 return PendingSource.ShareProvider;
 
             return string.IsNullOrEmpty(SavedFid)
