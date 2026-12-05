@@ -33,6 +33,11 @@ namespace GeZi
 {
     public partial class App : System.Windows.Application
     {
+        static App()
+        {
+            AppPaths.Initialize();
+        }
+
         /// <summary>
         /// 单实例互斥体。命名带 Global\ 前缀会跨用户会话（服务场景），
         /// 这里用默认的 Local\ 即可 —— 同一登录会话里只允许开一个。
@@ -142,6 +147,17 @@ namespace GeZi
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+
+            if (AppPaths.StartupError != null)
+            {
+                MessageBox.Show(
+                    "程序安装目录不可写，无法在安装目录内保存配置和数据。\n\n"
+                    + "请把程序移到可写文件夹后再启动。程序不会改写系统盘。\n\n"
+                    + AppPaths.StartupError,
+                    "鸽子下载", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown();
+                return;
+            }
 
             // 启动期总兜底：任何构造/初始化异常都落盘，避免"闪退无痕迹"。
             // 同时保留原来的弹窗提示（用户能立刻知道出事了，而不是静默失败）。

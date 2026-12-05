@@ -535,27 +535,7 @@ namespace GeZi
 
         private static string ResolveFilePath()
         {
-            string portable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "GeZi.config.xml");
-
-            // exe 同目录已经有一份配置文件 → 无条件沿用（避免老用户设置"搬家"到别处）
-            try
-            {
-                if (File.Exists(portable))
-                    return portable;
-            }
-            catch { }
-
-            // 试着真的在 exe 同目录落一个文件，确认可写
-            if (Util.IsWritable(AppDomain.CurrentDomain.BaseDirectory))
-                return portable;
-
-            string fallbackDir = Util.GetLocalAppDataDir();
-            try
-            {
-                Directory.CreateDirectory(fallbackDir);
-            }
-            catch { }
-            return Path.Combine(fallbackDir, "GeZi.config.xml");
+            return Path.Combine(AppPaths.DataDir, "GeZi.config.xml");
         }
 
         /// <summary>上一次 Load/Save 是否踩到了异常（供 UI 提示用户设置未能持久化）。</summary>
@@ -580,20 +560,6 @@ namespace GeZi
                         var loaded = Ser.Deserialize(fs) as AppSettings;
                         if (loaded != null)
                             s = loaded;
-                    }
-                }
-                else
-                {
-                    // 便携路径没文件时，兜底再看一眼 %LOCALAPPDATA%，实现两种位置互认
-                    string alt = Path.Combine(Util.GetLocalAppDataDir(), "GeZi.config.xml");
-                    if (File.Exists(alt))
-                    {
-                        using (var fs = File.OpenRead(alt))
-                        {
-                            var loaded = Ser.Deserialize(fs) as AppSettings;
-                            if (loaded != null)
-                                s = loaded;
-                        }
                     }
                 }
             }

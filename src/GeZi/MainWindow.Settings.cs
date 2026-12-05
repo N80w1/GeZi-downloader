@@ -801,7 +801,7 @@ namespace GeZi
                 // 这里直接补回系统下载目录，别把空值写进配置。
                 if (string.IsNullOrEmpty(_settings.OutDir))
                 {
-                    _settings.OutDir = Path.Combine(Util.GetDownloadsFolder(), "鸽子下载");
+                    _settings.OutDir = AppPaths.DownloadsDir;
                     OutDirBox.Text = _settings.OutDir;
                 }
                 _settings.AutoClean = AutoCleanCheck.IsChecked == true;

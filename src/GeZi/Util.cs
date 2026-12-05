@@ -14,6 +14,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using GeZi.Core.Support;
 using GeZi.Providers;
 using GeZi.Providers.Quark;
 using GeZi.Providers.Uc;
@@ -117,11 +118,10 @@ namespace GeZi
             }
         }
 
-        /// <summary>应用本地数据目录（%LOCALAPPDATA%，系统保证可写、不受「受控文件夹访问」保护）。</summary>
+        /// <summary>应用数据目录（安装目录 data 子目录；保留旧方法名兼容既有调用方）。</summary>
         public static string GetLocalAppDataDir()
         {
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "鸽子下载");
+            return AppPaths.DataDir;
         }
     }
 }

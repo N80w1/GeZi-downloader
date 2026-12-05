@@ -1020,7 +1020,7 @@ namespace GeZi
         {
             string dir = (_settings.OutDir ?? "").Trim();
             if (dir.Length > 0) return dir;
-            return Path.Combine(Util.GetDownloadsFolder(), "鸽子下载");
+            return AppPaths.DownloadsDir;
         }
 
 

@@ -145,6 +145,7 @@ namespace GeZi.SelfTest
         Run("retry_policy", TestRetryPolicy);
         Run("download_size_guard", TestDownloadSizeGuard);
         Run("link_quality", TestLinkQuality);
+        Run("app_paths", TestAppPaths);
         Run("verify_multi_algorithm", TestVerifyMultiAlgorithm);
         Run("advisor_engine", TestAdvisorEngine);
         Run("update_asset", TestUpdateAsset);
@@ -1883,6 +1884,26 @@ namespace GeZi.SelfTest
             Check("size_guard.garbage_rejected",
                 !GeZi.Core.Support.DownloadSizeGuard.IsHttpsUrl("not-a-url"),
                 "非 URL 直链必须拒绝");
+        }
+
+
+        private static void TestAppPaths()
+        {
+            Check("app_paths.data_dir",
+                string.Equals(AppPaths.DataDir, Path.Combine(AppPaths.InstallDir, "data"), StringComparison.OrdinalIgnoreCase),
+                "DataDir 必须是安装目录下的 data");
+            Check("app_paths.temp_dir",
+                string.Equals(AppPaths.TempDir, Path.Combine(AppPaths.DataDir, "temp"), StringComparison.OrdinalIgnoreCase),
+                "TempDir 必须是 DataDir/temp");
+            Check("app_paths.downloads_dir",
+                string.Equals(AppPaths.DownloadsDir, Path.Combine(AppPaths.InstallDir, "Downloads"), StringComparison.OrdinalIgnoreCase),
+                "DownloadsDir 必须是安装目录下的 Downloads");
+            Check("app_paths.dirs_exist",
+                Directory.Exists(AppPaths.DataDir) && Directory.Exists(AppPaths.TempDir) && Directory.Exists(AppPaths.DownloadsDir),
+                "AppPaths 初始化后三个目录都应存在");
+            Check("app_paths.tmp_env",
+                string.Equals(Environment.GetEnvironmentVariable("TMP"), AppPaths.TempDir, StringComparison.OrdinalIgnoreCase),
+                "进程 TMP 环境变量应指向 TempDir");
         }
 
 

@@ -197,48 +197,20 @@ namespace GeZi.Core.Support
                 suffix = "profile-" + (sb.Length == 0 ? "default" : sb.ToString());
             }
 
-            var candidates = new System.Collections.Generic.List<string>();
-
+            string dir = System.IO.Path.Combine(AppPaths.DataDir, "webview2", suffix);
             try
             {
-                candidates.Add(System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "GeZi", "webview2", suffix));
+                System.IO.Directory.CreateDirectory(dir);
+                // 建得出来不代表写得进去（有些 ACL 只给"创建"不给"写入"），实测一次
+                string probe = System.IO.Path.Combine(dir, ".probe");
+                System.IO.File.WriteAllText(probe, "ok");
+                System.IO.File.Delete(probe);
             }
-            catch { }
-
-            try
+            catch
             {
-                candidates.Add(System.IO.Path.Combine(
-                    System.IO.Path.GetTempPath(), "GeZi-webview2", suffix));
+                // 即使探测失败也返回安装目录内路径，绝不让调用方退回 WebView2 默认目录。
             }
-            catch { }
-
-            try
-            {
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                if (!string.IsNullOrEmpty(baseDir))
-                    candidates.Add(System.IO.Path.Combine(baseDir, "webview2-data", suffix));
-            }
-            catch { }
-
-            foreach (var dir in candidates)
-            {
-                try
-                {
-                    System.IO.Directory.CreateDirectory(dir);
-                    // 建得出来不代表写得进去（有些 ACL 只给"创建"不给"写入"），实测一次
-                    string probe = System.IO.Path.Combine(dir, ".probe");
-                    System.IO.File.WriteAllText(probe, "ok");
-                    System.IO.File.Delete(probe);
-                    return dir;
-                }
-                catch
-                {
-                    // 换下一个候选
-                }
-            }
-            return null;      // 全失败：调用方回退到 WebView2 默认目录
+            return dir;
         }
 
         /// <summary>清理隔离数据目录（登录窗口关闭后调用，避免残留会话文件）。</summary>

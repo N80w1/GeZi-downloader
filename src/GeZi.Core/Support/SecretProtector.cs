@@ -54,25 +54,14 @@ namespace GeZi.Core.Support
         private static byte[] _entropy;
         private static string _entropyPath;
 
-        /// <summary>独立密钥文件路径（%LOCALAPPDATA%\GeZi\secret.key）。</summary>
+        /// <summary>独立密钥文件路径（安装目录 data\secret.key）。</summary>
         public static string EntropyFilePath
         {
             get
             {
                 if (_entropyPath != null)
                     return _entropyPath;
-                string dir;
-                try
-                {
-                    dir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GeZi");
-                }
-                catch
-                {
-                    dir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GeZi");
-                }
-                _entropyPath = Path.Combine(dir, "secret.key");
+                _entropyPath = Path.Combine(AppPaths.DataDir, "secret.key");
                 return _entropyPath;
             }
         }

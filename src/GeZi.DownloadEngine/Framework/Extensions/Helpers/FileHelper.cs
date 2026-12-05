@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using GeZi.Core.Support;
 
 namespace GeZi.DownloadEngine.Framework.Extensions.Helpers;
 
@@ -22,13 +23,13 @@ internal static class FileHelper
     }
     public static string GetTempFile()
     {
-        return GetTempFile(Path.GetTempPath(), string.Empty);
+        return GetTempFile(AppPaths.TempDir, string.Empty);
     }
     public static string GetTempFile(string baseDirectory, string fileExtension)
     {
         if (string.IsNullOrWhiteSpace(baseDirectory))
         {
-            baseDirectory = Path.GetTempPath();
+            baseDirectory = AppPaths.TempDir;
         }
 
         string filename = Path.Combine(baseDirectory, Guid.NewGuid().ToString("N") + fileExtension);

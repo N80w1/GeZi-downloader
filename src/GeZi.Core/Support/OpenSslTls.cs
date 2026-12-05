@@ -111,14 +111,8 @@ namespace GeZi.Core.Support
                 if (sb.Length == 0)
                     throw new IOException("无法从 Windows 证书存储导出 CA 证书");
 
-                // 优先 LocalAppData（可写、跟随用户）；便携版/受限环境回退到 exe 目录或 temp。
-                // 任何一个目录都写不进去时才失败 —— 绝不降级成“无校验”。
-                string[] dirs =
-                {
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GeZi"),
-                    Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "GeZi"),
-                    Path.Combine(Path.GetTempPath(), "GeZi"),
-                };
+                // CA 包只写安装目录 data 子目录；写不进去就失败，绝不降级成“无校验”。
+                string[] dirs = { AppPaths.DataDir };
 
                 Exception last = null;
                 foreach (string dir in dirs)
@@ -154,7 +148,7 @@ namespace GeZi.Core.Support
                     }
                 }
 
-                throw new IOException("无法写入 CA bundle（已尝试 LocalAppData / exe 目录 / temp）", last);
+                throw new IOException("无法写入 CA bundle（安装目录 data 子目录不可写）", last);
             }
         }
 

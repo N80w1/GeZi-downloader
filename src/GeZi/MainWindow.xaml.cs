@@ -880,14 +880,12 @@ namespace GeZi
                 catch { }
             };
 
-            // 确定一个「真正可写」的下载目录：已保存的 → 真实下载目录 → 本地应用数据目录 → 程序目录
+            // 确定一个「真正可写」的下载目录：用户已保存的 → 安装目录 Downloads
             string resolved = null;
             string[] candidates =
             {
                 _settings.OutDir,
-                Path.Combine(Util.GetDownloadsFolder(), "鸽子下载"),
-                Util.GetLocalAppDataDir(),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads"),
+                AppPaths.DownloadsDir,
             };
             foreach (var c in candidates)
             {
@@ -897,7 +895,7 @@ namespace GeZi
                 break;
             }
             if (resolved == null)
-                resolved = Util.GetLocalAppDataDir();
+                resolved = AppPaths.DownloadsDir;
 
             if (!string.Equals(resolved, _settings.OutDir, StringComparison.OrdinalIgnoreCase))
             {
