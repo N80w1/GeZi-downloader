@@ -53,10 +53,17 @@ namespace GeZi.Providers.Shared
         private static readonly Regex XunleiHost =
             new Regex(@"^(?:[\w-]+\.)*xunlei\.com$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex BaiduHost =
+            new Regex(@"^(?:pan|yun)\.baidu\.com$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         // ---- 分享 ID ----
         // 夸克/UC/阿里/迅雷都是 /s/{id}；id 允许字母数字下划线与短横。
         private static readonly Regex ShareId =
             new Regex(@"/s/([A-Za-z0-9_-]{4,64})", RegexOptions.Compiled);
+
+        // 百度旧形态：share/init?surl=xxxx（surl 不带 /s/1 前缀的那个 1）
+        private static readonly Regex BaiduSurl =
+            new Regex(@"[?&]surl=([A-Za-z0-9_-]{4,64})", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // 子目录 fid：/s/{id}/{fid}，fid 通常是 32 位十六进制（夸克/UC）
         private static readonly Regex StartFid =
@@ -96,13 +103,28 @@ namespace GeZi.Providers.Shared
                 return null;
 
             var m = ShareId.Match(uri.AbsoluteUri);
-            if (!m.Success)
+            string shareId;
+            if (m.Success)
+            {
+                shareId = m.Groups[1].Value;
+            }
+            else if (kind.Value == PanKind.Baidu)
+            {
+                var sm = BaiduSurl.Match(uri.Query);
+                if (!sm.Success)
+                    return null;
+                // 统一成 /s/1xxxx 形态，后续 provider 只需去掉首个 1 得到 surl。
+                shareId = "1" + sm.Groups[1].Value;
+            }
+            else
+            {
                 return null;
+            }
 
             var result = new PanShareRef
             {
                 Kind = kind.Value,
-                ShareId = m.Groups[1].Value,
+                ShareId = shareId,
                 RawUrl = text,
             };
 
@@ -137,6 +159,7 @@ namespace GeZi.Providers.Shared
             if (UcHost.IsMatch(host)) return PanKind.Uc;
             if (AliyunHost.IsMatch(host)) return PanKind.Aliyun;
             if (XunleiHost.IsMatch(host)) return PanKind.Xunlei;
+            if (BaiduHost.IsMatch(host)) return PanKind.Baidu;
             return null;
         }
 
@@ -152,7 +175,7 @@ namespace GeZi.Providers.Shared
 
             // 没有协议头时，按域名特征补一个（用户常直接粘 "pan.quark.cn/s/xxx"）
             var bare = Regex.Match(text,
-                @"(?:[\w-]+\.)*(?:quark\.cn|uc\.cn|aliyundrive\.com|alipan\.com|xunlei\.com)/[^\s""'<>，。；、）】]+",
+                @"(?:[\w-]+\.)*(?:quark\.cn|uc\.cn|aliyundrive\.com|alipan\.com|xunlei\.com|baidu\.com)/[^\s""'<>，。；、）】]+",
                 RegexOptions.IgnoreCase);
             if (bare.Success)
                 return "https://" + bare.Value.TrimEnd('.', ',', ';', ')', ']', '}');
@@ -169,6 +192,7 @@ namespace GeZi.Providers.Shared
                 case PanKind.Uc: return "UC网盘";
                 case PanKind.Aliyun: return "阿里云盘";
                 case PanKind.Xunlei: return "迅雷云盘";
+                case PanKind.Baidu: return "百度网盘";
                 default: return kind.ToString();
             }
         }

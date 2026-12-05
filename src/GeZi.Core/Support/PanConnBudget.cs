@@ -60,8 +60,11 @@ namespace GeZi.Core.Support
         /// <summary>迅雷云盘：测试期全放开到 4096。正常态实测值是 16（单 IP 封 16 条，再多 503）。</summary>
         public const int Xunlei = 4096;
 
-        /// <summary>支持的网盘数量（PanKind: Quark=0 / Uc=1 / Aliyun=2 / Xunlei=3）。</summary>
-        public const int PanCount = 4;
+        /// <summary>百度网盘：非会员限速严重，连接预算固定 16，避免重连风暴与风控。</summary>
+        public const int Baidu = 16;
+
+        /// <summary>支持的网盘数量（PanKind: Quark=0 / Uc=1 / Aliyun=2 / Xunlei=3 / Baidu=4）。</summary>
+        public const int PanCount = 5;
 
         /// <summary>
         /// 每个任务开始时**必须阻塞拿到**的连接数下限（保证任务能真正跑起来）。
@@ -87,6 +90,7 @@ namespace GeZi.Core.Support
                 case 1: return Uc;
                 case 2: return Aliyun;
                 case 3: return Xunlei;
+                case 4: return Baidu;
                 default: return Quark;
             }
         }

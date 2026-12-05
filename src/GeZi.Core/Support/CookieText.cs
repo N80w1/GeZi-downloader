@@ -113,6 +113,7 @@ namespace GeZi.Core.Support
             "aliyundrive",  // 阿里（旧主体）：www.aliyundrive.com
             "aliyun",       // 阿里：*.aliyun.com
             "xunlei",       // 迅雷：pan.xunlei.com / xluser-ssl.xunlei.com
+            "baidu",        // 百度：pan.baidu.com / passport.baidu.com
         };
 
         /// <summary>域名是否属于已知网盘（大小写不敏感，子串匹配）。</summary>

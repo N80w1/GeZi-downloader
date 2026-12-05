@@ -33,6 +33,7 @@ using GeZi.Providers.Quark;
 using GeZi.Providers.Uc;
 using GeZi.Providers.Aliyun;
 using GeZi.Providers.Xunlei;
+using GeZi.Providers.Baidu;
 using GeZi.Providers.Shared;
 using GeZi.Providers.Qr;
 
@@ -352,6 +353,18 @@ namespace GeZi.SelfTest
             Check("pan.xunlei", xl != null && xl.Kind == PanKind.Xunlei
                 && xl.ShareId == "VNabcdefg123" && xl.Passcode == "ab12");
 
+            var baidu = PanUrlParser.Parse("https://pan.baidu.com/s/1AbCdEf123?pwd=ab12");
+            Check("pan.baidu", baidu != null && baidu.Kind == PanKind.Baidu
+                && baidu.ShareId == "1AbCdEf123" && baidu.Passcode == "ab12");
+
+            var baiduSurl = PanUrlParser.Parse("https://pan.baidu.com/share/init?surl=AbCdEf123&pwd=xy99");
+            Check("pan.baidu_surl", baiduSurl != null && baiduSurl.Kind == PanKind.Baidu
+                && baiduSurl.ShareId == "1AbCdEf123" && baiduSurl.Passcode == "xy99");
+
+            var baiduText = PanUrlParser.Parse("【资源】链接：https://pan.baidu.com/s/1ZzYyXx987 提取码：qwer");
+            Check("pan.baidu_text", baiduText != null && baiduText.Kind == PanKind.Baidu
+                && baiduText.ShareId == "1ZzYyXx987" && baiduText.Passcode == "qwer");
+
             // 整段分享文案：提取码在中文里
             var text = PanUrlParser.Parse("【资源分享】链接：https://pan.quark.cn/s/abc123xyz 提取码：x9k2");
             Check("pan.share_text", text != null && text.Kind == PanKind.Quark
@@ -385,7 +398,8 @@ namespace GeZi.SelfTest
                 PanUrlParser.DisplayNameOf(PanKind.Quark) == "夸克网盘"
                 && PanUrlParser.DisplayNameOf(PanKind.Uc) == "UC网盘"
                 && PanUrlParser.DisplayNameOf(PanKind.Aliyun) == "阿里云盘"
-                && PanUrlParser.DisplayNameOf(PanKind.Xunlei) == "迅雷云盘");
+                && PanUrlParser.DisplayNameOf(PanKind.Xunlei) == "迅雷云盘"
+                && PanUrlParser.DisplayNameOf(PanKind.Baidu) == "百度网盘");
         }
 
         /// <summary>
@@ -398,7 +412,7 @@ namespace GeZi.SelfTest
         private static void TestPanProviders()
         {
             var cred = new PanCredential();
-            Check("pan.registry_all", PanProviderRegistry.All.Length == 4);
+            Check("pan.registry_all", PanProviderRegistry.All.Length == 5);
 
             // 未登录时创建客户端不应抛异常（由 UI 引导登录）
             using (var uc = (UcDriveClient)PanProviderRegistry.Create(PanKind.Uc, cred))
@@ -427,6 +441,20 @@ namespace GeZi.SelfTest
                 Check("pan.xunlei_needs_captcha", xl.Capabilities.NeedsCaptcha);
                 Check("pan.xunlei_no_captcha_token", !xl.HasCaptchaToken);
             }
+
+            using (var bd = (BaiduClient)PanProviderRegistry.Create(PanKind.Baidu, cred))
+            {
+                Check("pan.baidu_created", bd != null && bd.Kind == PanKind.Baidu);
+                Check("pan.baidu_display", bd.DisplayName == "百度网盘");
+                Check("pan.baidu_not_logged_in", !bd.IsLoggedIn);
+                Check("pan.baidu_not_transfer_free", !bd.Capabilities.TransferFree);
+                Check("pan.baidu_needs_captcha", bd.Capabilities.NeedsCaptcha);
+            }
+
+            using (var bd2 = new BaiduClient("BDUSS=fake; STOKEN=x"))
+                Check("pan.baidu_logged_in", bd2.IsLoggedIn);
+            Check("pan.baidu_cookie_complete", BaiduClient.LooksLikeCompleteBaiduCookie("BDUSS=fake; STOKEN=x"));
+            Check("pan.baidu_cookie_empty_bduss", !BaiduClient.LooksLikeCompleteBaiduCookie("BDUSS=; STOKEN=x"));
 
             // 有凭证后 IsLoggedIn 应变 true
             using (var ali2 = new AliyunClient("fake-refresh-token"))
@@ -1714,6 +1742,9 @@ namespace GeZi.SelfTest
             Check("pending.xunlei_share_ok",
                 ResumePolicy.CanResume(@"C:\x\xl.zip", "f8", true, null, null, null, 3),
                 "迅雷分享缺 stoken 也必须可续传");
+            Check("pending.baidu_share_ok",
+                ResumePolicy.CanResume(@"C:\x\bd.zip", "f11", true, null, null, null, 4),
+                "百度分享缺 stoken 也必须可续传（provider 会复用或重新转存）");
 
             // 8) 夸克/UC 的分享任务仍然必须要有完整凭证（不能因为上面的放宽而松掉）
             Check("pending.quark_share_still_strict",
@@ -2766,14 +2797,20 @@ namespace GeZi.SelfTest
             Check("pan.budget_xunlei",
                 GeZi.Core.Support.PanConnBudget.BudgetFor(3) == GeZi.Core.Support.PanConnBudget.Xunlei,
                 "迅雷 = " + GeZi.Core.Support.PanConnBudget.Xunlei);
+            Check("pan.budget_baidu",
+                GeZi.Core.Support.PanConnBudget.BudgetFor(4) == 16
+                && GeZi.Core.Support.PanConnBudget.Baidu == 16
+                && GeZi.Core.Support.PanConnBudget.PanCount == 5,
+                "百度预算固定 16，五家网盘");
             // 🚨 测试期四家全部放开：任何一家的预算都不得超过单文件并发天花板，
             //    否则「预算」和「引擎实际能开的连接数」会对不上，租约会虚拟分配。
             Check("pan.budget_never_exceeds_ceiling",
                 GeZi.Core.Support.PanConnBudget.Quark <= GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency
                 && GeZi.Core.Support.PanConnBudget.Uc <= GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency
                 && GeZi.Core.Support.PanConnBudget.Aliyun <= GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency
-                && GeZi.Core.Support.PanConnBudget.Xunlei <= GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency,
-                "四家预算都必须 ≤ MaxRealConcurrency=" + GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency);
+                && GeZi.Core.Support.PanConnBudget.Xunlei <= GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency
+                && GeZi.Core.Support.PanConnBudget.Baidu <= GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency,
+                "五家预算都必须 ≤ MaxRealConcurrency=" + GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency);
 
             // ---- 非法网盘号一律当夸克，绝不抛异常 ----
             Check("pan.normalize_negative",
@@ -2782,6 +2819,9 @@ namespace GeZi.SelfTest
             Check("pan.normalize_overflow",
                 GeZi.Core.Support.PanConnBudget.NormalizePanKind(99) == 0,
                 "越界网盘号归一成夸克");
+            Check("pan.normalize_baidu",
+                GeZi.Core.Support.PanConnBudget.NormalizePanKind(4) == 4,
+                "百度网盘号 4 必须保持不变");
             Check("pan.budget_unknown",
                 GeZi.Core.Support.PanConnBudget.BudgetFor(42) == GeZi.Core.Support.PanConnBudget.Quark,
                 "未知网盘号按夸克预算，不抛异常");

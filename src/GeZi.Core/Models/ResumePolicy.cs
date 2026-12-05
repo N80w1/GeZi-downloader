@@ -125,7 +125,7 @@ namespace GeZi.Core.Models
                 //   被永久标成「需重新解析」+ 复选框置灰，用户看到的就是
                 //   「明明能下，为什么这条不能续传」。
                 //   ⇒ 阿里/迅雷只要有 fid + dest 就可续传（直链由 provider 重取）。
-                if (panKind == 2 || panKind == 3)
+                if (panKind == 2 || panKind == 3 || panKind == 4)
                 {
                     // 阿里/迅雷：provider 内部自己转存，有 fid 就能重取链。
                     // ⚠️ 但有个真实失败场景：记录是 2026-11-02 之前建的，

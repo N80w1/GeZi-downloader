@@ -23,6 +23,7 @@ using GeZi.Providers.Quark;
 using GeZi.Providers.Uc;
 using GeZi.Providers.Aliyun;
 using GeZi.Providers.Xunlei;
+using GeZi.Providers.Baidu;
 
 namespace GeZi.Providers
 {
@@ -83,6 +84,9 @@ namespace GeZi.Providers
         /// </summary>
         public string DeviceId { get; set; } = "";
 
+        /// <summary>百度网盘登录 Cookie（含 BDUSS）。</summary>
+        public string BaiduCookie { get; set; } = "";
+
         public bool HasAny
         {
             get
@@ -91,7 +95,8 @@ namespace GeZi.Providers
                     || !string.IsNullOrEmpty(UcCookie)
                     || !string.IsNullOrEmpty(RefreshToken)
                     || !string.IsNullOrEmpty(AccessToken)
-                    || !string.IsNullOrEmpty(PanToken);
+                    || !string.IsNullOrEmpty(PanToken)
+                    || !string.IsNullOrEmpty(BaiduCookie);
             }
         }
     }
@@ -108,7 +113,7 @@ namespace GeZi.Providers
         /// <summary>所有支持的网盘（顺序即 UI 展示顺序）。</summary>
         public static readonly PanKind[] All =
         {
-            PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei,
+            PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu,
         };
 
         /// <summary>
@@ -133,6 +138,9 @@ namespace GeZi.Providers
 
                 case PanKind.Xunlei:
                     return new XunleiClient(cred.PanToken, cred.CaptchaToken, null, cred.DeviceId);
+
+                case PanKind.Baidu:
+                    return new BaiduClient(cred.BaiduCookie);
 
                 case PanKind.Quark:
                     // 夸克复用已验证的 QuarkClient，用适配器接入统一接口（不重写网络逻辑）。
@@ -194,6 +202,18 @@ namespace GeZi.Providers
                         Note = "取直链需要极验验证码 token —— 客户端会自动申请，无需用户手动操作；"
                              + "分享文件需先转存到自己的网盘再取链，取完立即清理。",
                     };
+                case PanKind.Baidu:
+                    return new PanCapabilities
+                    {
+                        TransferFree = false,
+                        NeedsCaptcha = true,
+                        NeedsSignature = false,
+                        SupportsPasscode = true,
+                        SupportsSubFolder = true,
+                        RequiresLogin = true,
+                        Note = "分享文件需先转存到自己的网盘再取直链，下载完成后自动删除转存文件；"
+                             + "非会员限速严重，个别分享可能要求先在网页版完成验证码。",
+                    };
                 default:
                     return new PanCapabilities();
             }
@@ -211,6 +231,8 @@ namespace GeZi.Providers
                     return "refresh_token（阿里云盘开放平台/网页登录后取得）";
                 case PanKind.Xunlei:
                     return "pan_token + x-captcha-token（后者需在浏览器过完滑块验证）";
+                case PanKind.Baidu:
+                    return "登录 Cookie（含 BDUSS）";
                 default:
                     return "";
             }

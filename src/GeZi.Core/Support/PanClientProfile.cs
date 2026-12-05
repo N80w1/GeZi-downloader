@@ -178,6 +178,25 @@ namespace GeZi.Core.Support
                 UseOpenSsl = false,
             };
 
+            // ---------------- 百度网盘 ----------------
+            // 接口请求按网页端走浏览器 UA；下载直链则必须用 pan.baidu.com UA，
+            // 百度 PCS 对直链的 UA 校验与网页接口不同，混用会直接 403。
+            const string baiduUa =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+            map[Api.PanKind.Baidu] = new Profile
+            {
+                Kind = Api.PanKind.Baidu,
+                ApiUserAgent = baiduUa,
+                DownloadUserAgent = "pan.baidu.com",
+                Referer = "https://pan.baidu.com/",
+                Origin = "https://pan.baidu.com",
+                Query = Dict(),
+                CommonHeaders = Common("empty", "cors", "same-site", null),
+                ForbiddenHeaders = Set(),
+                UseOpenSsl = false,
+            };
+
             return map;
         }
 

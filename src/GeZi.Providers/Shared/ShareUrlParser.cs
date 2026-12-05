@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/agpl-3.0>.
 
+using System;
 using System.Text.RegularExpressions;
 using GeZi.Core.Api;
 using GeZi.Core.Models;
@@ -52,6 +53,10 @@ namespace GeZi.Providers.Shared
         private static readonly Regex ShareId =
             new Regex(@"/s/([A-Za-z0-9_-]+)", RegexOptions.Compiled);
 
+        // 百度旧形态 share/init?surl=xxxx：统一补成 /s/1xxxx 的 ShareId。
+        private static readonly Regex BaiduSurl =
+            new Regex(@"[?&]surl=([A-Za-z0-9_-]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         // ?pwd=xxxx / &pwd=xxxx
         private static readonly Regex Passcode =
             new Regex(@"pwd=([A-Za-z0-9]+)", RegexOptions.Compiled);
@@ -79,6 +84,12 @@ namespace GeZi.Providers.Shared
             var m = ShareId.Match(url);
             if (m.Success)
                 info.PwdId = m.Groups[1].Value;
+            else if (url.IndexOf("baidu.com", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                m = BaiduSurl.Match(url);
+                if (m.Success)
+                    info.PwdId = "1" + m.Groups[1].Value;
+            }
 
             m = Passcode.Match(url);
             if (m.Success)

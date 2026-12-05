@@ -33,6 +33,8 @@ namespace GeZi.Core.Api
         Aliyun = 2,
         /// <summary>迅雷云盘（pan.xunlei.com）。</summary>
         Xunlei = 3,
+        /// <summary>百度网盘（pan.baidu.com）。分享下载需先转存到自己网盘再取直链。</summary>
+        Baidu = 4,
     }
 
     /// <summary>
