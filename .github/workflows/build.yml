@@ -9,6 +9,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -47,11 +50,45 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: "1"
-        run: python tools/package_release.py --from-build --out artifacts
+        run: python tools/package_release.py --from-build --out out
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: GeZi-release
-          path: artifacts/**
+          path: out/**
           if-no-files-found: error
+
+  release:
+    needs: windows
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: GeZi-release
+          path: out
+
+      - name: Publish release and keep only the latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          zip="$(ls out/*.zip | head -n 1)"
+          base="$(basename "$zip" .zip)"
+          version="${base#GeZi-v}"
+          version="${version%-win-x64}"
+          tag="v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --cleanup-tag -y
+          fi
+          gh release create "$tag" out/*.zip out/*.zip.sha256 --target "$GITHUB_SHA" --title "GeZi $tag" --notes "GeZi $tag"
+          for old in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
+            if [ "$old" != "$tag" ]; then
+              gh release delete "$old" --cleanup-tag -y
+            fi
+          done

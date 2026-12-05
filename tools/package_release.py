@@ -158,7 +158,7 @@ def build_sbom(version: str, staged: list[str]) -> dict:
                 "type": "application",
                 "name": "GeZi",
                 "version": version,
-                "licenses": [{"license": {"id": "GPL-3.0-or-later"}}],
+                "licenses": [{"license": {"id": "AGPL-3.0-or-later"}}],
             },
         },
         "components": components,
