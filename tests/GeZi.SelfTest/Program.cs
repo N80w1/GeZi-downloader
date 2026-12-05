@@ -153,7 +153,7 @@ namespace GeZi.SelfTest
             catch (Exception ex)
             {
                 _failed++;
-                Console.WriteLine("FAIL main :: " + ex.GetType().FullName);
+                Console.WriteLine("FAILED main :: " + ex.GetType().FullName);
             }
             finally
             {
@@ -173,7 +173,7 @@ namespace GeZi.SelfTest
             catch (Exception ex)
             {
                 _failed++;
-                Console.WriteLine("FAIL " + name + " :: " + ex.GetType().FullName + " :: " + SafeMessage(ex));
+                Console.WriteLine("FAILED " + name + " :: " + ex.GetType().FullName + " :: " + SafeMessage(ex));
             }
         }
 
@@ -191,7 +191,7 @@ namespace GeZi.SelfTest
                 return;
             }
             _failed++;
-            Console.WriteLine("FAIL " + name + (string.IsNullOrEmpty(detail) ? "" : " :: " + detail));
+            Console.WriteLine("FAILED " + name + (string.IsNullOrEmpty(detail) ? "" : " :: " + detail));
         }
 
         private static void TestThreadAllocator()
