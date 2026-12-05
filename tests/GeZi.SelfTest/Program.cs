@@ -144,6 +144,7 @@ namespace GeZi.SelfTest
         Run("pending_canresume", TestPendingCanResume);
         Run("retry_policy", TestRetryPolicy);
         Run("download_size_guard", TestDownloadSizeGuard);
+        Run("link_quality", TestLinkQuality);
         Run("verify_multi_algorithm", TestVerifyMultiAlgorithm);
         Run("advisor_engine", TestAdvisorEngine);
         Run("update_asset", TestUpdateAsset);
@@ -1882,6 +1883,32 @@ namespace GeZi.SelfTest
             Check("size_guard.garbage_rejected",
                 !GeZi.Core.Support.DownloadSizeGuard.IsHttpsUrl("not-a-url"),
                 "非 URL 直链必须拒绝");
+        }
+
+
+        private static void TestLinkQuality()
+        {
+            string trustedUc = "https://dl-pc-sz-cf.pds.uc.cn/file/video.mp4?auth_key=abc&Expires=123&Signature=xyz&token=0123456789";
+            string fakeUc = "https://example.invalid/.uc.cn/video.mp4?auth_key=abc&Expires=123&Signature=xyz&token=0123456789";
+            Check("link_quality.http_rejected",
+                GeZi.Core.Support.LinkQuality.Score("http://dl-pc-sz-cf.pds.uc.cn/file/video.mp4?auth_key=abc&Expires=123&Signature=xyz&token=0123456789") < 0,
+                "HTTP 直链必须判不可用");
+            Check("link_quality.trusted_host_bonus",
+                GeZi.Core.Support.LinkQuality.Score(trustedUc) > GeZi.Core.Support.LinkQuality.Score(fakeUc),
+                "可信域名加分只能按主机名后缀判，不能被路径里的域名骗过");
+            string trustedQuark = "https://dl.quark.cn/file/video.mp4?auth_key=abc&Expires=123&Signature=xyz&token=0123456789";
+            string fakeQuark = "https://quark.cn.example.invalid/file/video.mp4?auth_key=abc&Expires=123&Signature=xyz&token=0123456789";
+            Check("link_quality.quark_suffix_only",
+                GeZi.Core.Support.LinkQuality.Score(trustedQuark) > GeZi.Core.Support.LinkQuality.Score(fakeQuark),
+                "quark.cn 只能作为主机后缀命中，不能作为子域前缀命中");
+            string pathError = "https://dl-pc-sz-cf.pds.uc.cn/error/video.mp4?auth_key=abc&Expires=123&Signature=xyz&token=0123456789";
+            string queryError = "https://dl-pc-sz-cf.pds.uc.cn/file/video.mp4?name=error&auth_key=abc&Expires=123&Signature=xyz&token=0123456789";
+            Check("link_quality.path_error_penalized",
+                GeZi.Core.Support.LinkQuality.Score(pathError) < 0,
+                "路径里的错误页标记必须惩罚");
+            Check("link_quality.query_error_not_penalized",
+                GeZi.Core.Support.LinkQuality.Score(queryError) > 0,
+                "查询参数里的 error 不能触发错误页惩罚");
         }
 
 

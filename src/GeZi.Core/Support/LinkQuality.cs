@@ -33,30 +33,37 @@ namespace GeZi.Core.Support
             if (string.IsNullOrEmpty(url) || url.Length <= 20)
                 return -1;
 
-            int score = 0;
+            Uri uri;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out uri))
+                return -1;
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return -1;
 
-            // 1) 必须是 https：http 直链在多数网络下会被劫持或降速
-            if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                score += 100;
+            int score = 100;
 
-            // 2) 签名参数完整度：官方直链通常带 auth_key / 时间戳等，缺了就容易过期
-            if (url.IndexOf("auth_key=", StringComparison.OrdinalIgnoreCase) >= 0) score += 30;
-            if (url.IndexOf("Expires=", StringComparison.OrdinalIgnoreCase) >= 0) score += 15;
-            if (url.IndexOf("Signature=", StringComparison.OrdinalIgnoreCase) >= 0) score += 15;
+            string query = uri.Query ?? "";
+            if (Contains(query, "auth_key=")) score += 30;
+            if (Contains(query, "Expires=")) score += 15;
+            if (Contains(query, "Signature=")) score += 15;
 
-            // 3) 域名倾向：直连 CDN 域名通常比走跳转域名少一跳
-            if (Contains(url, ".quark.cn")) score += 10;
-            if (Contains(url, ".uc.cn")) score += 6;
-            if (Contains(url, "cdn")) score += 5;
+            string host = uri.Host ?? "";
+            if (HostMatches(host, "quark.cn")) score += 10;
+            if (HostMatches(host, "uc.cn")) score += 6;
+            if (Contains(host, "cdn")) score += 5;
 
-            // 4) 明显是占位/错误页的，直接判负
-            if (Contains(url, "error") || Contains(url, "denied") || Contains(url, "forbidden"))
+            string path = uri.AbsolutePath ?? "";
+            if (Contains(path, "error") || Contains(path, "denied") || Contains(path, "forbidden"))
                 score -= 200;
 
-            // 5) 极短 URL 多半是跳转壳而非真实直链
             if (url.Length < 60) score -= 20;
 
             return score;
+        }
+
+        private static bool HostMatches(string host, string domain)
+        {
+            return string.Equals(host, domain, StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool Contains(string haystack, string needle)

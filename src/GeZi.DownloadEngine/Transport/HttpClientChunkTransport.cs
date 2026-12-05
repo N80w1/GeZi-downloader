@@ -34,10 +34,10 @@ namespace GeZi.DownloadEngine.Transport
         private HttpClientChunkTransport()
         {
             var handler = new HttpClientHandler();
-            handler.AllowAutoRedirect = true;
+            handler.AllowAutoRedirect = false;
             handler.AutomaticDecompression = DecompressionMethods.None;
             handler.UseCookies = false;   // Cookie 由我们自己按分片塞头，不用 CookieContainer
-            handler.MaxConnectionsPerServer = 512;
+            handler.MaxConnectionsPerServer = 4096;
 
             // 🚨 代理策略必须与 API 层、老引擎完全一致：默认强制直连。
             // HttpClientHandler 不调这一步时会继承系统代理，本机代理软件常把 CDN 请求
@@ -62,15 +62,81 @@ namespace GeZi.DownloadEngine.Transport
         {
             if (request == null) throw new ArgumentNullException("request");
 
-            var msg = new HttpRequestMessage(HttpMethod.Get, request.Url);
+            Uri originalUri;
+            if (!Uri.TryCreate(request.Url, UriKind.Absolute, out originalUri))
+                throw new InvalidOperationException("下载直链不是有效地址，已拒绝下载。");
+
+            Uri currentUri = originalUri;
+            for (int redirect = 0; ; redirect++)
+            {
+                using (var msg = BuildRequestMessage(request, currentUri, originalUri))
+                {
+                    HttpResponseMessage resp = await _client
+                        .SendAsync(msg, HttpCompletionOption.ResponseHeadersRead, cancel)
+                        .ConfigureAwait(false);
+
+                    int status = (int)resp.StatusCode;
+                    if (IsRedirect(status))
+                    {
+                        Uri location = resp.Headers.Location;
+                        resp.Dispose();
+                        if (location == null)
+                            throw new InvalidOperationException("下载直链重定向缺少目标地址，已停止下载。");
+                        if (redirect >= MaxRedirects)
+                            throw new InvalidOperationException("下载直链重定向次数过多，已停止下载。");
+                        Uri next = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                        if (!string.Equals(next.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("下载直链重定向到非 HTTPS 地址，已拒绝下载。");
+                        currentUri = next;
+                        continue;
+                    }
+
+                    var result = new ChunkResponse();
+                    result.StatusCode = status;
+
+                    try
+                    {
+                        result.Stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        resp.Dispose();
+                        throw;
+                    }
+
+                    if (resp.Content.Headers.ContentRange != null)
+                    {
+                        var cr = resp.Content.Headers.ContentRange;
+                        if (cr.From.HasValue) result.ContentRangeStart = cr.From.Value;
+                        if (cr.Length.HasValue) result.ContentRangeTotal = cr.Length.Value;
+                    }
+
+                    if (resp.Headers.ETag != null && !resp.Headers.ETag.IsWeak)
+                        result.ETag = resp.Headers.ETag.Tag;
+                    if (resp.Content.Headers.LastModified.HasValue)
+                        result.LastModified = resp.Content.Headers.LastModified.Value
+                            .ToUniversalTime().ToString("R");
+
+                    result.Stream = new OwnedStream(result.Stream, resp);
+                    return result;
+                }
+            }
+        }
+
+        private const int MaxRedirects = 5;
+
+        private static HttpRequestMessage BuildRequestMessage(ChunkRequest request, Uri uri, Uri originalUri)
+        {
+            bool includeSensitive = string.Equals(uri.Host, originalUri.Host, StringComparison.OrdinalIgnoreCase);
+            var msg = new HttpRequestMessage(HttpMethod.Get, uri);
 
             if (!string.IsNullOrEmpty(request.UserAgent))
                 msg.Headers.TryAddWithoutValidation("User-Agent", request.UserAgent);
-            if (!string.IsNullOrEmpty(request.Referer))
+            if (includeSensitive && !string.IsNullOrEmpty(request.Referer))
                 msg.Headers.TryAddWithoutValidation("Referer", request.Referer);
-            if (!string.IsNullOrEmpty(request.Origin))
+            if (includeSensitive && !string.IsNullOrEmpty(request.Origin))
                 msg.Headers.TryAddWithoutValidation("Origin", request.Origin);
-            if (!string.IsNullOrEmpty(request.Cookie))
+            if (includeSensitive && !string.IsNullOrEmpty(request.Cookie))
                 msg.Headers.TryAddWithoutValidation("Cookie", request.Cookie);
             if (!string.IsNullOrEmpty(request.IfRange))
                 msg.Headers.TryAddWithoutValidation("If-Range", request.IfRange);
@@ -84,6 +150,7 @@ namespace GeZi.DownloadEngine.Transport
                     if (string.Equals(kv.Key, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
                     if (string.Equals(kv.Key, "Range", StringComparison.OrdinalIgnoreCase)) continue;
                     if (string.Equals(kv.Key, "If-Range", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!includeSensitive && IsSensitiveHeader(kv.Key)) continue;
                     msg.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
                 }
             }
@@ -93,49 +160,20 @@ namespace GeZi.DownloadEngine.Transport
             else if (request.Start > 0)
                 msg.Headers.TryAddWithoutValidation("Range", "bytes=" + request.Start + "-");
 
-            // ResponseHeadersRead：拿到响应头就返回，响应体按需读（不预缓冲整个分片）
-            HttpResponseMessage resp = await _client
-                .SendAsync(msg, HttpCompletionOption.ResponseHeadersRead, cancel)
-                .ConfigureAwait(false);
+            return msg;
+        }
 
-            // 请求头在拿到响应时已经全部发出，请求对象到此就可以释放。
-            // 以前这里不释放、只靠 GC 收尾 —— 256 个连接的高频分片请求会攒一堆
-            // 待回收的 HttpRequestMessage，表现为下载中后期 GC 抖动。
-            // （响应流仍然由下面的 OwnedStream 负责连同 resp 一起释放，不受影响。）
-            msg.Dispose();
+        private static bool IsRedirect(int status)
+        {
+            return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+        }
 
-            var result = new ChunkResponse();
-            result.StatusCode = (int)resp.StatusCode;
-
-            try
-            {
-                result.Stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            }
-            catch
-            {
-                resp.Dispose();
-                throw;
-            }
-
-            // 响应头解析：Content-Range / ETag / Last-Modified
-            if (resp.Content.Headers.ContentRange != null)
-            {
-                var cr = resp.Content.Headers.ContentRange;
-                if (cr.From.HasValue) result.ContentRangeStart = cr.From.Value;
-                if (cr.Length.HasValue) result.ContentRangeTotal = cr.Length.Value;
-            }
-
-            if (resp.Headers.ETag != null && !resp.Headers.ETag.IsWeak)
-                result.ETag = resp.Headers.ETag.Tag;
-            if (resp.Content.Headers.LastModified.HasValue)
-                result.LastModified = resp.Content.Headers.LastModified.Value
-                    .ToUniversalTime().ToString("R");
-
-            // 响应体流读完/释放时把 HttpResponseMessage 一并释放，
-            // 否则连接不会归还连接池（每次泄漏一条连接，跑一会儿就卡死）。
-            result.Stream = new OwnedStream(result.Stream, resp);
-
-            return result;
+        private static bool IsSensitiveHeader(string key)
+        {
+            return string.Equals(key, "Cookie", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "Referer", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "Origin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "Authorization", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
