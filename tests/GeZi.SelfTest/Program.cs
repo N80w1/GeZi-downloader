@@ -20,6 +20,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Serialization;
 using GeZi.Core.Api;
 using GeZi.DownloadEngine;
 using GeZi.DownloadEngine.Framework;
@@ -147,6 +148,7 @@ namespace GeZi.SelfTest
         Run("download_size_guard", TestDownloadSizeGuard);
         Run("link_quality", TestLinkQuality);
         Run("app_paths", TestAppPaths);
+        Run("settings_compat", TestSettingsCompat);
         Run("verify_multi_algorithm", TestVerifyMultiAlgorithm);
         Run("advisor_engine", TestAdvisorEngine);
         Run("update_asset", TestUpdateAsset);
@@ -1935,6 +1937,34 @@ namespace GeZi.SelfTest
             Check("app_paths.tmp_env",
                 string.Equals(Environment.GetEnvironmentVariable("TMP"), AppPaths.TempDir, StringComparison.OrdinalIgnoreCase),
                 "进程 TMP 环境变量应指向 TempDir");
+        }
+
+
+        private static void TestSettingsCompat()
+        {
+            // 覆盖更新兼容：2.4.5 的配置 XML 没有百度字段。XmlSerializer 读旧文件时，
+            // 已有 Cookie 字段必须原样保留，新字段只能取默认值，绝不能触发重置。
+            string oldXml = "<AppSettings>"
+                + "<Cookie>quark-cookie</Cookie>"
+                + "<UcCookie>uc-cookie</UcCookie>"
+                + "<AliyunRefreshToken>ali-rt</AliyunRefreshToken>"
+                + "<XunleiPanToken>xl-token</XunleiPanToken>"
+                + "<ActivePanKind>3</ActivePanKind>"
+                + "</AppSettings>";
+            var ser = new XmlSerializer(typeof(LegacyAppSettingsSample));
+            LegacyAppSettingsSample loaded;
+            using (var sr = new StringReader(oldXml))
+                loaded = (LegacyAppSettingsSample)ser.Deserialize(sr);
+            Check("settings.old_cookie_preserved", loaded.Cookie == "quark-cookie");
+            Check("settings.old_uc_preserved", loaded.UcCookie == "uc-cookie");
+            Check("settings.old_aliyun_preserved", loaded.AliyunRefreshToken == "ali-rt");
+            Check("settings.old_xunlei_preserved", loaded.XunleiPanToken == "xl-token");
+            Check("settings.old_active_kind_preserved", loaded.ActivePanKind == 3);
+            Check("settings.new_baidu_cookie_default", loaded.BaiduCookie == "");
+            Check("settings.new_baidu_threads_default", loaded.ThreadsBaidu == 0);
+            Check("settings.pan_kind_values_stable",
+                (int)PanKind.Quark == 0 && (int)PanKind.Uc == 1 && (int)PanKind.Aliyun == 2
+                && (int)PanKind.Xunlei == 3 && (int)PanKind.Baidu == 4);
         }
 
 
@@ -4118,4 +4148,15 @@ namespace GeZi.SelfTest
         }
     }
 
+    [XmlRoot("AppSettings")]
+    public sealed class LegacyAppSettingsSample
+    {
+        public string Cookie { get; set; } = "";
+        public string UcCookie { get; set; } = "";
+        public string AliyunRefreshToken { get; set; } = "";
+        public string XunleiPanToken { get; set; } = "";
+        public string BaiduCookie { get; set; } = "";
+        public int ThreadsBaidu { get; set; } = 0;
+        public int ActivePanKind { get; set; } = 0;
+    }
 }

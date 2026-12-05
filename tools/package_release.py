@@ -206,8 +206,11 @@ def main() -> int:
         "GeZi.state.json",      # 下载历史 + 未完成任务
         "GeZi.cleanup.txt",     # 转存副本清理登记
         "GeZi.log",             # 运行日志（含账号昵称、直链）
+        "secret.key",           # DPAPI 密钥材料，绝不可随包分发
     ]
     FORBIDDEN_PREFIX = [
+        "data/",                # 安装目录运行时数据（覆盖更新必须保留）
+        "data\\",
         "accounts/",            # 账号档案目录
         "accounts\\",
         "webview2-data/",       # 内嵌浏览器的 Cookie/缓存

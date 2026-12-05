@@ -86,7 +86,8 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release delete "$tag" --cleanup-tag -y
           fi
-          gh release create "$tag" out/*.zip out/*.zip.sha256 --target "$GITHUB_SHA" --title "GeZi $tag" --notes "GeZi $tag"
+          notes="GeZi $tag"$'\n\n解压覆盖到旧目录即可更新，登录数据保留（更新前先退出程序）。'
+          gh release create "$tag" out/*.zip out/*.zip.sha256 --target "$GITHUB_SHA" --title "GeZi $tag" --notes "$notes"
           for old in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
             if [ "$old" != "$tag" ]; then
               gh release delete "$old" --cleanup-tag -y
