@@ -97,8 +97,10 @@ namespace GeZi
                 OnOpenPageClick(sender, e);
                 return;
             }
-            OpenUrl(url);
-            try { Close(); } catch { }
+            if (OpenUrl(url))
+            {
+                try { Close(); } catch { }
+            }
         }
 
         /// <summary>「前往下载」：打开 Release 详情页（浏览器下载安装包）。</summary>
@@ -107,23 +109,43 @@ namespace GeZi
             string url = _release.HtmlUrl;
             if (string.IsNullOrEmpty(url))
                 url = UpdateService.ReleasesPageUrl;
-            OpenUrl(url);
-            try { Close(); } catch { }
+            if (OpenUrl(url))
+            {
+                try { Close(); } catch { }
+            }
+        }
+
+        private static bool IsTrustedGitHubUrl(string url)
+        {
+            Uri uri;
+            return Uri.TryCreate(url, UriKind.Absolute, out uri)
+                && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>用默认浏览器打开一个地址；失败就把地址摆出来让用户手动复制。</summary>
-        private void OpenUrl(string url)
+        private bool OpenUrl(string url)
         {
+            if (!IsTrustedGitHubUrl(url))
+            {
+                AppDialog.Show(this, "更新链接不是 GitHub 官方 HTTPS 地址，已拒绝打开：\n\n" + url, "更新");
+                return false;
+            }
             try
             {
                 if (!ShellLaunch.OpenUrl(url))
+                {
                     AppDialog.Show(this, "打开浏览器失败，请手动访问：\n\n" + url, "更新");
+                    return false;
+                }
+                return true;
             }
             catch (Exception)
             {
                 // 两种失败（ShellLaunch 返回 false / 抛异常）给同一句可操作的话：
                 // 直接把网址摆出来让用户手动复制，不再贴异常原文。
                 AppDialog.Show(this, "打开浏览器失败，请手动访问：\n\n" + url, "更新");
+                return false;
             }
         }
 

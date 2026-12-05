@@ -103,6 +103,19 @@ namespace GeZi
             }
         }
 
+        /// <summary>任务列表里是否还有行引用这个目标路径（删除/丢弃前防误删）。</summary>
+        private bool HasTaskRowForDest(string dest)
+        {
+            if (string.IsNullOrEmpty(dest)) return false;
+            foreach (var row in _tasks)
+            {
+                if (row?.Job != null
+                    && string.Equals(row.Job.Dest, dest, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// 把当前"未完成"的任务（排队/下载/暂停）写进持久化记录，
         /// 已完成的从记录里移除。供下次启动提示"有 N 个未完成任务"。
@@ -782,6 +795,12 @@ namespace GeZi
                     bool anyFail = false;
                     try
                     {
+                        if (HasTaskRowForDest(p.Dest))
+                        {
+                            LogDetail("[" + (p.Name ?? "?") + "] 目标路径仍被任务列表引用，已跳过本地文件删除：" + p.Dest);
+                        }
+                        else
+                        {
                         // 🚨 2026-10-28：先看有没有分片残留，再决定要不要动目标文件。
                         //   原来的写法是「删完分片 → 无条件 File.Delete(p.Dest)」，
                         //   而 p.Dest 未必是残件：目标文件可能早就下完了、只是这条记录
@@ -819,6 +838,7 @@ namespace GeZi
                                 LogDetail("[" + (p.Name ?? "?") + "] 没有未完成的下载记录，目标文件可能是已下完的成品，保留不动："
                                     + p.Dest);
                             }
+                        }
                         }
                     }
                     catch { anyFail = true; }
@@ -1407,6 +1427,34 @@ namespace GeZi
                 return;
             }
 
+            var existingDests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in _tasks)
+            {
+                if (row?.Job != null && !string.IsNullOrEmpty(row.Job.Dest))
+                    existingDests.Add(row.Job.Dest);
+            }
+            var filteredTasks = new List<PendingTask>();
+            var seenResumeDests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in tasks)
+            {
+                if (p == null) continue;
+                string destKey = p.Dest ?? "";
+                if (destKey.Length > 0
+                    && (existingDests.Contains(destKey) || seenResumeDests.Contains(destKey)))
+                {
+                    Log("[" + (p.Name ?? "?") + "] 已在任务列表中，跳过重复续传。");
+                    continue;
+                }
+                if (destKey.Length > 0) seenResumeDests.Add(destKey);
+                filteredTasks.Add(p);
+            }
+            tasks = filteredTasks;
+            if (tasks.Count == 0)
+            {
+                Log("没有需要续传的新任务：所选任务已在任务列表中。");
+                return;
+            }
+
             SetBusy(true);
             var jobs = new List<DownloadJob>();
             // 🚨 2026-10-28：取链失败/超时/未登录这几种情况原来都是裸 `continue`，
@@ -1675,6 +1723,7 @@ namespace GeZi
 
                         string dest = p.Dest;
                         try { Directory.CreateDirectory(Path.GetDirectoryName(dest)); } catch { }
+                        long expectedSize = knownSizes.ContainsKey(p) && knownSizes[p] > 0 ? knownSizes[p] : p.Size;
 
                         var job = new DownloadJob
                         {
@@ -1698,17 +1747,16 @@ namespace GeZi
                             ExtraHeaders = DownloadExtraHeadersFor((PanKind)p.PanKindValue),
                             Threads = myAlloc,
                             Md5 = p.Md5, Sha1 = p.Sha1, Sha256 = p.Sha256,
+                            ExpectedSize = expectedSize,
                             // 2026-11-04：续传也必须带源文件指纹，且要用**刚取链拿到的真实大小**
                             // （p.Size 可能是旧值或 0）。与新建任务用同一个方法拼，保证口径一致。
-                            SourceKey = BuildSourceKey(
-                                knownSizes.ContainsKey(p) && knownSizes[p] > 0 ? knownSizes[p] : p.Size,
-                                p.PanKindValue, p.Fid),
+                            SourceKey = BuildSourceKey(expectedSize, p.PanKindValue, p.Fid),
                             PartsRoot = string.IsNullOrWhiteSpace(_settings.PartsRoot) ? null : _settings.PartsRoot,
                             Pending = new PendingInfo
                             {
                                 PwdId = p.PwdId, Stoken = p.Stoken, Passcode = p.Passcode,
                                 Fid = p.Fid, Token = p.Token, FromShare = p.FromShare,
-                                RelDir = p.RelDir ?? "", Dest = dest, Size = p.Size,
+                                RelDir = p.RelDir ?? "", Dest = dest, Size = expectedSize,
                                 Md5 = p.Md5, Sha1 = p.Sha1, Sha256 = p.Sha256,
                                 // 自动重解析分享的上下文（stoken 过期自愈用）。
                                 // 上面取链若触发过重解析，p.Stoken/p.Token 已是新值。

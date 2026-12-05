@@ -745,6 +745,11 @@ namespace GeZi
                 //   否则第 ③ 段会把磁盘上那条旧记录捡回来，徽章与 .geziresume 都会复活。
                 MarkPendingDeleted(dest);
                 RemoveTaskRow(t);
+                if (HasTaskRowForDest(dest))
+                {
+                    Log("已跳过删除本地文件「" + name + "」：同一目标路径仍被其他任务引用。");
+                    continue;
+                }
                 // 后台删除：文件可能较大，且被占用时要等待句柄释放，不能卡 UI 线程。
                 // 删除结束后再回 UI 线程同步一次 pending —— 取消流程可能在这段时间内
                 // 按旧状态又写了一次记录，最后一刀把它清掉。
