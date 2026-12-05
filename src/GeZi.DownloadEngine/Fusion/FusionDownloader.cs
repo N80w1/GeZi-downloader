@@ -96,6 +96,15 @@ namespace GeZi.DownloadEngine
                 return new DownloadResult { Ok = false, Message = "目标路径为空" };
             }
 
+            if (!GeZi.Core.Support.DownloadSizeGuard.IsHttpsUrl(job.Url))
+            {
+                return new DownloadResult
+                {
+                    Ok = false,
+                    Message = GeZi.Core.Support.DownloadSizeGuard.DescribeNonHttps(job.Url),
+                };
+            }
+
             // 🚨 下载前连通性预检（DNS + TCP，带退避重试）。
             // 原因见 PreflightProbe 的注释：融合引擎一次性开满 256 条连接，
             // 全部同时做同步 DNS；DNS 抖动一下就会在 1 秒内全灭，
@@ -341,7 +350,12 @@ namespace GeZi.DownloadEngine
                             package.TotalFileSize, actualLen,
                             actualLen == package.TotalFileSize ? "（一致）" : "（不一致，走长度硬校验）"));
                     }
-                    if (package.TotalFileSize > 0 && actualLen >= 0 && actualLen != package.TotalFileSize)
+                    if (GeZi.Core.Support.DownloadSizeGuard.IsMismatch(job.ExpectedSize, package.TotalFileSize))
+                    {
+                        failure = new InvalidOperationException(
+                            GeZi.Core.Support.DownloadSizeGuard.DescribeMismatch(job.ExpectedSize, package.TotalFileSize));
+                    }
+                    else if (package.TotalFileSize > 0 && actualLen >= 0 && actualLen != package.TotalFileSize)
                     {
                         failure = new LinkLengthMismatchException(string.Format(
                             "下载完成但长度不符（期望 {0} 字节，实际 {1} 字节），疑似直链已过期返回了错误页。",
@@ -420,6 +434,14 @@ namespace GeZi.DownloadEngine
                         }
                     }
 
+                    if (!string.IsNullOrEmpty(fresh)
+                        && !GeZi.Core.Support.DownloadSizeGuard.IsHttpsUrl(fresh))
+                    {
+                        finalFailure = new InvalidOperationException(
+                            GeZi.Core.Support.DownloadSizeGuard.DescribeNonHttps(fresh));
+                        break;
+                    }
+
                     if (!string.IsNullOrEmpty(fresh))
                     {
                         currentUrl = fresh;
@@ -453,7 +475,16 @@ namespace GeZi.DownloadEngine
             // 收尾硬校验：内容哈希由 IfRangeValidator 在框架内部做过（没给哈希时会 Skip），
             // 但「长度是否等于源大小」必须在这里再确认一次 ——
             // 历史教训（verify1017）：分片长度涨上去了、目标文件长度却对不上，只比内容不比长度看不出来。
-            long expect = expectedTotal;
+            if (GeZi.Core.Support.DownloadSizeGuard.IsMismatch(job.ExpectedSize, expectedTotal))
+            {
+                return new DownloadResult
+                {
+                    Ok = false,
+                    Message = GeZi.Core.Support.DownloadSizeGuard.DescribeMismatch(job.ExpectedSize, expectedTotal),
+                };
+            }
+
+            long expect = job.ExpectedSize > 0 ? job.ExpectedSize : expectedTotal;
             long actual = -1;
             try
             {
@@ -687,6 +718,7 @@ namespace GeZi.DownloadEngine
                 //   跳过全量哈希与网络抽样；false → 恢复旧行为（夸克抽样、UC/阿里/迅雷全量哈希）。
                 QuickVerify = !job.StrictVerify,
                 SourceKey = job.SourceKey ?? "",
+                ExpectedSize = job.ExpectedSize,
                 ExpectedMd5 = expectedMd5 ?? job.Md5,
                 ExpectedSha1 = expectedSha1 ?? job.Sha1,
                 ExpectedSha256 = expectedSha256 ?? job.Sha256,

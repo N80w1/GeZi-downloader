@@ -74,6 +74,12 @@ namespace GeZi.DownloadEngine
         /// <summary>0 表示用默认线程数。</summary>
         public int Threads { get; set; } = 0;
 
+        /// <summary>
+        /// 网盘列表给出的文件大小（字节，0 = 未知）。
+        /// 直链探测总长与它不一致时拒绝下载，避免把预览流误报成完成。
+        /// </summary>
+        public long ExpectedSize { get; set; }
+
         /// <summary>内容哈希（取链接口有就带；没有则完成时标记“未校验”）。</summary>
         public string Md5 { get; set; }
         public string Sha1 { get; set; }

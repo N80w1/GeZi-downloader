@@ -308,6 +308,11 @@ public class DownloadService : AbstractDownloadService
             // 续传：命中就用保存的分片表**覆盖** Planner 的结果。
             // 必须用原表，否则 Position 与区间对不上，写出来是错位的坏文件。
             _resumeKey = Package.InMemoryStream ? null : Package.FileName;
+            if (GeZi.Core.Support.DownloadSizeGuard.IsMismatch(Options.ExpectedSize, Package.TotalFileSize))
+            {
+                throw new InvalidDataException(
+                    GeZi.Core.Support.DownloadSizeGuard.DescribeMismatch(Options.ExpectedSize, Package.TotalFileSize));
+            }
             ResumeState resume = await LoadResumeAsync(Package.TotalFileSize, _validatorValue, _globalCancellationTokenSource.Token).ConfigureAwait(false);
 
             // ⚠️ 落盘层必须在知道「有没有续传」之后创建：
@@ -1256,6 +1261,22 @@ public class DownloadService : AbstractDownloadService
             _logger?.LogWarning(string.Format(
                 "续传状态的长度（{0}）与本次探测（{1}）不一致 → 这不是同一个文件，丢弃旧续传状态",
                 state.TotalBytes, totalBytes));
+            await ClearResumeAsync().ConfigureAwait(false);
+            return null;
+        }
+
+        long dataLength = -1;
+        try
+        {
+            var dataInfo = new FileInfo(Package.FileName);
+            if (dataInfo.Exists) dataLength = dataInfo.Length;
+        }
+        catch { }
+        if (dataLength != state.TotalBytes)
+        {
+            _logger?.LogWarning(string.Format(
+                "续传状态与数据文件不一致（状态总长 {0}，数据文件 {1}）→ 数据文件已被删除或截断，丢弃旧续传状态重下",
+                state.TotalBytes, dataLength < 0 ? 0 : dataLength));
             await ClearResumeAsync().ConfigureAwait(false);
             return null;
         }

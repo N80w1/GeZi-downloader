@@ -104,6 +104,9 @@ namespace GeZi.Core.Support
             // —— 重试也没用的：直接判终局 ——
             if (message.IndexOf("内容校验失败", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("不一致", StringComparison.Ordinal) >= 0) return false;
+            if (message.IndexOf("预览流", StringComparison.Ordinal) >= 0) return false;
+            if (message.IndexOf("非 HTTPS", StringComparison.Ordinal) >= 0) return false;
+            if (message.IndexOf("不是 HTTPS", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("磁盘空间", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("空间不足", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("拒绝访问", StringComparison.Ordinal) >= 0) return false;

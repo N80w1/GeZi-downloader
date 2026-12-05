@@ -855,6 +855,9 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
         }
     }
 
+    /// <summary>网盘列表给出的文件大小（字节）；0 = 未知。直链探测总长与它不一致时拒绝下载。</summary>
+    public long ExpectedSize { get; set; }
+
     /// <summary>
     /// Stream buffer size which is used for size of blocks
     /// </summary>

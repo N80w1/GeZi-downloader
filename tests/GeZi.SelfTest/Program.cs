@@ -143,6 +143,7 @@ namespace GeZi.SelfTest
     Run("log_redactor", TestLogRedactor);
         Run("pending_canresume", TestPendingCanResume);
         Run("retry_policy", TestRetryPolicy);
+        Run("download_size_guard", TestDownloadSizeGuard);
         Run("verify_multi_algorithm", TestVerifyMultiAlgorithm);
         Run("advisor_engine", TestAdvisorEngine);
         Run("update_asset", TestUpdateAsset);
@@ -1843,6 +1844,44 @@ namespace GeZi.SelfTest
             Check("retry.cancelled_not_retryable",
                 !GeZi.Core.Support.RetryPolicy.IsRetryableFailure("已取消一个任务。"),
                 "主动取消绝不能自动重试");
+            Check("retry.preview_mismatch_not_retryable",
+                !GeZi.Core.Support.RetryPolicy.IsRetryableFailure(
+                    GeZi.Core.Support.DownloadSizeGuard.DescribeMismatch(247320000, 15340287)),
+                "预览流大小不一致绝不能自动重试");
+            Check("retry.non_https_not_retryable",
+                !GeZi.Core.Support.RetryPolicy.IsRetryableFailure(
+                    GeZi.Core.Support.DownloadSizeGuard.DescribeNonHttps("http://example.invalid/file")),
+                "非 HTTPS 直链绝不能自动重试");
+        }
+
+
+        private static void TestDownloadSizeGuard()
+        {
+            Check("size_guard.mismatch",
+                GeZi.Core.Support.DownloadSizeGuard.IsMismatch(247320000, 15340287),
+                "列表大小与直链总长不同必须判冲突");
+            Check("size_guard.match",
+                !GeZi.Core.Support.DownloadSizeGuard.IsMismatch(15340287, 15340287),
+                "大小一致不能判冲突");
+            Check("size_guard.unknown_expected",
+                !GeZi.Core.Support.DownloadSizeGuard.IsMismatch(0, 15340287),
+                "列表大小未知时不能判冲突");
+            Check("size_guard.unknown_direct",
+                !GeZi.Core.Support.DownloadSizeGuard.IsMismatch(247320000, 0),
+                "直链总长未知时不能判冲突");
+            string msg = GeZi.Core.Support.DownloadSizeGuard.DescribeMismatch(247320000, 15340287);
+            Check("size_guard.message_preview",
+                msg.IndexOf("预览流", StringComparison.Ordinal) >= 0,
+                "大小冲突文案必须说明疑似预览流");
+            Check("size_guard.https_ok",
+                GeZi.Core.Support.DownloadSizeGuard.IsHttpsUrl("https://cdn.example.invalid/file"),
+                "HTTPS 直链必须放行");
+            Check("size_guard.http_rejected",
+                !GeZi.Core.Support.DownloadSizeGuard.IsHttpsUrl("http://cdn.example.invalid/file"),
+                "HTTP 直链必须拒绝");
+            Check("size_guard.garbage_rejected",
+                !GeZi.Core.Support.DownloadSizeGuard.IsHttpsUrl("not-a-url"),
+                "非 URL 直链必须拒绝");
         }
 
 
