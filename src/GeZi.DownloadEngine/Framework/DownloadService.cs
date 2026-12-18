@@ -1447,7 +1447,7 @@ public class DownloadService : AbstractDownloadService
             var dataInfo = new FileInfo(Package.FileName);
             if (dataInfo.Exists) dataLength = dataInfo.Length;
         }
-        catch { }
+        catch { /* 读不到数据文件长度就按不一致处理（下面丢弃续传状态），不静默放行 */ }
         if (dataLength != state.TotalBytes)
         {
             _logger?.LogWarning(string.Format(
