@@ -38,6 +38,8 @@ using GeZi.Core.Api;
 using GeZi.DownloadEngine;
 using GeZi.Core.Models;
 using GeZi.Core.Support;
+using GeZi.DownloadEngine.Storage;
+using GeZi.DownloadEngine.Planning;
 using GeZi.Services;
 using System.Text.RegularExpressions;
 using Button = System.Windows.Controls.Button;
@@ -72,6 +74,9 @@ namespace GeZi
         /// </summary>
         private readonly Dictionary<string, int> _logDupCount = new Dictionary<string, int>();
         private readonly Dictionary<string, DateTime> _logDupSince = new Dictionary<string, DateTime>();
+
+        /// <summary>去重字典的 key 上限（2026-12-04 优化），超过就整体清空一次。</summary>
+        private const int MaxDupKeys = 2048;
         private readonly object _logDupGate = new object();
         private static readonly TimeSpan LogDupWindow = TimeSpan.FromSeconds(8);
 
@@ -117,13 +122,22 @@ namespace GeZi
             //    用户操作结果、任务结果一条都不合并。
             //    反复切网盘时「目录加载完成 / 已切换到 X」能刷几十行，
             //    反复切主题时「外观已切换」同理 —— 这些不是核心信息。
-            if (IsHighFrequencyUiLog(msg))
+            if (IsDuplicateCandidate(msg))
             {
                 string key = "ui:" + LogDupKey(msg);
                 bool emit = false;
                 string summary = null;
                 lock (_logDupGate)
                 {
+                    // 2026-12-04 优化：去重字典只增不减，key 含文件名/路径，
+                    // 批量下几千个文件会留下几万个 key 永不释放。超限整体清空一次，
+                    // 代价只是「合并计数从头开始」，用户无感。
+                    if (_logDupSince.Count > MaxDupKeys)
+                    {
+                        _logDupSince.Clear();
+                        _logDupCount.Clear();
+                    }
+
                     DateTime now = DateTime.UtcNow;
                     DateTime since;
                     if (!_logDupSince.TryGetValue(key, out since))
@@ -132,7 +146,7 @@ namespace GeZi
                         _logDupCount[key] = 0;
                         emit = true;
                     }
-                    else if ((now - since) >= TimeSpan.FromSeconds(15))
+                    else if ((now - since) >= TimeSpan.FromSeconds(45))
                     {
                         int n;
                         _logDupCount.TryGetValue(key, out n);
@@ -154,17 +168,34 @@ namespace GeZi
             EnqueueLog(msg, detail: false);
         }
 
-        /// <summary>明确的高频 UI 过程日志（只这几类参与合并，核心结果一律不拦）。</summary>
-        private static bool IsHighFrequencyUiLog(string msg)
+        /// <summary>
+        /// **诊断级**：只进诊断包（GeZi.log），「简单」和「详细」两个视图都不显示。
+        /// <para>
+        /// 判据落在**文本前缀**上，因为引擎日志进来时只有字符串（级别在
+        /// <c>ActionLogger</c> 那侧已经折进 <c>[警告]</c> / <c>[调试]</c> 标签里）。
+        /// 这几类是实测最吵的：分片慢连接换连、掉队重连、读取超时重试、
+        /// h2 通道档位、连接租约、续传命中扫描 —— 一条大文件能刷出上千行，
+        /// 用户点开「详细」就以为程序一直在出错。
+        /// </para>
+        /// </summary>
+        private static bool IsDiagnosticOnly(string msg)
         {
-            if (string.IsNullOrEmpty(msg)) return false;
-            return msg.IndexOf("目录加载完成", StringComparison.Ordinal) >= 0
-                || msg.IndexOf("目录来自缓存", StringComparison.Ordinal) >= 0
-                || msg.IndexOf("已切换到 ", StringComparison.Ordinal) >= 0
-                || msg.IndexOf("外观已切换", StringComparison.Ordinal) >= 0
-                || msg.IndexOf("外观已设为跟随系统", StringComparison.Ordinal) >= 0
-                || msg.IndexOf("正在校验登录态", StringComparison.Ordinal) >= 0
-                || msg.IndexOf("正在自动登录", StringComparison.Ordinal) >= 0;
+            // 2026-12-05：判据搬到 GeZi.Core.Support.LogClassify —— 这里只留转发。
+            // 搬走的理由：这套前缀规则原来在 WPF 类里，自检引用不到，等于永远没人测；
+            // 而它一旦写错，日志就静默换档（用户看到的是「详细里没有我要的行」）。
+            return GeZi.Core.Support.LogClassify.IsDiagnosticOnly(msg);
+        }
+
+
+        /// <summary>
+        /// 只有 White-list 之外的内容参与合并 —— 结果性信息（完成/删除/校验）重复也每条都留。
+        /// 2026-11-22 从「7 类 UI 白名单」改成**所有日常级都参与**：
+        /// 实测「自动登录 72 次 / 登录成功 78 次 / 阻止休眠 56 次 / 已加入队列 71 次」
+        /// 全落在简单视图里，用户看到的日志就像程序一直在重复做同一件事。
+        /// </summary>
+        private static bool IsDuplicateCandidate(string msg)
+        {
+            return !string.IsNullOrEmpty(msg) && !LogDupExempt(msg);
         }
 
 
@@ -209,9 +240,8 @@ namespace GeZi
         /// </summary>
         private int MaxParallelFor(PanKind kind)
         {
-            int tierCap = GeZi.Core.Support.SpeedTier.Ceiling(_settings.SpeedTier);
-            int hard = GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency;
-            return tierCap < hard ? tierCap : hard;
+            // 2026-12-05：判据搬进 DownloadPolicy（可断言），这里只转发。
+            return UiPolicy.MaxParallelFor();
         }
 
 
@@ -234,12 +264,30 @@ namespace GeZi
         /// </summary>
         private int ThreadsFor(PanKind kind)
         {
-            int want = ThreadsOverrideFor(kind);
-            if (want <= 0) return DefaultThreadsFor(kind);
+            // 百度单独算：覆盖值读设置（见 ThreadsOverrideFor），默认 16、仍叠档位天花板。
+            // 策略快照若没带 ThreadsBaidu，走 UiPolicy 会把百度覆盖值吞掉。
+            if (kind == PanKind.Baidu)
+            {
+                int want = ThreadsOverrideFor(kind);
+                if (want <= 0) return DefaultThreadsFor(kind);
+                int cap = MaxParallelFor(kind);
+                if (cap > 0 && want > cap) return cap;
+                return want;
+            }
+            return UiPolicy.ThreadsFor(kind);
+        }
 
-            int cap = MaxParallelFor(kind);
-            if (cap > 0 && want > cap) return cap;
-            return want;
+        /// <summary>
+        /// 全场总速上限（字节/秒）。0 = 不限速。
+        /// <para>
+        /// 设置页存的是 KB/s，这里换成引擎要的字节/秒。
+        /// 引擎的 <c>MaximumBytesPerSecond</c> 把 &lt;=0 归成 long.MaxValue，
+        /// 所以 0 直接透传即可。
+        /// </para>
+        /// </summary>
+        private long TotalSpeedCapBytes
+        {
+            get { return UiPolicy.TotalSpeedCapBytes; }
         }
 
         /// <summary>
@@ -253,31 +301,18 @@ namespace GeZi
         /// </summary>
         private int DefaultThreadsFor(PanKind kind)
         {
-            int want;
-            switch (kind)
-            {
-                case PanKind.Uc: want = 256; break;
-                case PanKind.Aliyun: want = 64; break;
-                case PanKind.Xunlei: want = 16; break;
-                case PanKind.Baidu: want = 16; break;
-                default: want = 512; break; // 夸克
-            }
-            int cap = MaxParallelFor(kind);
-            if (cap > 0 && want > cap) return cap;
-            return want;
+            // 百度默认 16 条已在 DownloadPolicy.DefaultThreadsFor 里（fork 的连接预算），直接走快照。
+            return UiPolicy.DefaultThreadsFor(kind);
         }
 
         /// <summary>读取某网盘单独配置的 per-pan 覆盖值；0 = 无覆盖（回落默认基准）。仍被 <see cref="ThreadsFor"/> 使用。</summary>
         private int ThreadsOverrideFor(PanKind kind)
         {
-            switch (kind)
-            {
-                case PanKind.Uc: return _settings.ThreadsUc;
-                case PanKind.Aliyun: return _settings.ThreadsAliyun;
-                case PanKind.Xunlei: return _settings.ThreadsXunlei;
-                case PanKind.Baidu: return _settings.ThreadsBaidu;
-                default: return _settings.ThreadsQuark;
-            }
+            // 百度覆盖值直接读设置：策略快照的 CapturePolicy 若未带 ThreadsBaidu，
+            // 走快照会把用户给百度单独设的连接数吞掉、永远回落默认 16。
+            if (kind == PanKind.Baidu)
+                return _settings == null ? 0 : _settings.ThreadsBaidu;
+            return UiPolicy.ThreadsOverrideFor(kind);
         }
 
         /// <summary>
@@ -306,21 +341,55 @@ namespace GeZi
         /// </summary>
         private static long SlowFloorFor(PanKind kind)
         {
-            switch (kind)
-            {
-                case PanKind.Uc:
-                    return 8L * 1024;
-                case PanKind.Aliyun:
-                    return 8L * 1024;
-                case PanKind.Xunlei:
-                    return 16L * 1024;
-                case PanKind.Baidu:
-                    return 8L * 1024;
-                default:
-                    return 16L * 1024;   // 夸克：按连接限速，保持原判据
-            }
+            return DownloadPolicy.SlowFloorFor(kind);
         }
 
+
+        /// <summary>
+        /// 引擎调试日志落盘的每秒上限。200 条/秒 ≈ 20KB/s 上限，
+        /// 对机械盘可忽略，又能保住「出事前最后几秒发生了什么」。
+        /// </summary>
+        private const int DebugLogPerSecond = 200;
+
+        private int _debugLogSecond;
+        private int _debugLogCount;
+        private int _debugLogDropped;
+
+        /// <summary>
+        /// 把引擎的 [调试] 级日志写进 GeZi.log（不进界面），并做硬限流。
+        /// 丢弃的条数在下一秒补一条汇总，避免「看起来什么都没发生」。
+        /// </summary>
+        private void AppendEngineDebugToDisk(string msg)
+        {
+            try
+            {
+                int now = Environment.TickCount / 1000;
+                if (Volatile.Read(ref _debugLogSecond) != now)
+                {
+                    Interlocked.Exchange(ref _debugLogSecond, now);
+                    Interlocked.Exchange(ref _debugLogCount, 0);
+                    int dropped = Interlocked.Exchange(ref _debugLogDropped, 0);
+                    if (dropped > 0)
+                    {
+                        FileLog.Write(GeZi.Core.Support.LogLevel.Trace,
+                            "（上一秒有 " + dropped + " 条引擎调试日志因限流 "
+                            + DebugLogPerSecond + " 条/秒被丢弃）");
+                    }
+                }
+
+                if (Interlocked.Increment(ref _debugLogCount) > DebugLogPerSecond)
+                {
+                    Interlocked.Increment(ref _debugLogDropped);
+                    return;
+                }
+
+                FileLog.Write(GeZi.Core.Support.LogLevel.Trace, msg);
+            }
+            catch
+            {
+                // 日志落盘失败绝不能影响下载
+            }
+        }
 
         /// <summary>来自下载工作线程的日志。入队线程安全，无需再切 UI 线程。</summary>
         private void LogFromWorker(string msg)
@@ -333,9 +402,19 @@ namespace GeZi
             // 逐包级别的追踪没有诊断价值（要看也是看分片级的），直接丢弃。
             // ⚠️ 2026-11-06：级别标签已中文化，判据必须跟着改成 [调试]；
             //    同时保留 [debug] 兜底，兼容旧版引擎 DLL 打出来的老格式日志。
+            // 2026-12-04（诊断增强）：这两类**不进界面，但必须落盘**。
+            //   🚨 原来这里是直接 return —— 于是引擎的分片级/续传级调试日志
+            //   （续传命中扫描、连接租约、h2 档位、换链判定）在 GeZi.log 里**一行都没有**，
+            //   用户发来的诊断包永远缺最细的那一层，排查只能靠猜。
+            //   界面仍然不显示（那是用户的明确要求）：只写 GeZi.log + 诊断包。
+            //   ⚠️ 必须限流：bezzad 引擎每 4KB 缓冲打 3 条，256 连接下每秒上万条 ——
+            //      不限流会把 4MB 的日志文件几秒写满，反而把有用的行挤掉。
             if (msg != null && (msg.StartsWith("[调试]", StringComparison.Ordinal)
                                 || msg.StartsWith("[debug]", StringComparison.Ordinal)))
+            {
+                AppendEngineDebugToDisk(msg);
                 return;
+            }
 
             // 🚨 2026-11-07：重复抑制（只作用于引擎专业级日志，核心结果永不拦）。
             //   同一模板 8 秒内只出 1 条，窗口到期补一条「（同类 N 条已合并）」。
@@ -415,8 +494,8 @@ namespace GeZi
             while (n < 500 && _logQueue.TryDequeue(out item))
             {
                 _logAll.Add(item);   // 全量历史始终收（切「详细」要能补显）
-                // 日常模式跳过专业级行
-                if (_logVerbose || !item.Detail)
+                // 诊断级永不上屏；专业级只在「详细」模式显示
+                if (!item.Trace && (_logVerbose || !item.Detail))
                 {
                     sb.Append(item.Text).Append(Environment.NewLine);
                 }
@@ -425,6 +504,12 @@ namespace GeZi
 
             // 先做纯内存裁剪（它可能报告「需要整体重建」）
             bool trimmed = TrimLogLines();
+
+            // 🚨 2026-11-22：增量 AppendText 会让 LogBox 的行数无限长下去，
+            //   而 LogBox 是 Wrap TextBox —— 行数越多，后面每一帧的折行越贵。
+            //   累积到一定条数就整体重建一次（重建走 LogVisibleMaxLines 上限，行数回到 800）。
+            if (!_logViewDirty && _logAll.Count - _logRenderedCount >= 200)
+                _logViewDirty = true;
 
             if (!IsLogViewOnScreen())
             {
@@ -558,21 +643,36 @@ namespace GeZi
                 //   2000 行时是 O(n²)，反而比一次性赋值更卡（用户实测仍卡）。
                 //   正解：先在内存里拼好整个字符串，**一次**赋给 LogBox.Text，
                 //   只触发一次布局/折行；再 ScrollToEnd。
-                var sb = new StringBuilder();
-                int start = 0;
-                if (_logAll.Count > LogMaxLines)
-                {
-                    start = _logAll.Count - LogMaxLines;
-                    sb.Append("…（更早的日志已省略，仅保留最近 ")
-                      .Append(LogMaxLines).Append(" 行）").Append(Environment.NewLine);
-                }
-                for (int i = start; i < _logAll.Count; i++)
+                // 🚨🚨 2026-11-22 修「切到详细卡两秒、切回简单不卡」（用户实测）：
+                //   两个方向走的是同一个函数，差别全在**渲染行数**：
+                //   详细档把 2000 行 [详] 全部上屏，简单档只剩一百多行。
+                //   LogBox 是 TextWrapping="Wrap" 的 TextBox，一次赋 2000 行要
+                //   逐行按栏宽折行排版，两秒就是这么来的（诊断包实测：简单 87 行 / 详细 1079 行）。
+                //   正解：**按可见行数截断**，详细档也最多渲染最近 LogVisibleMaxLines 行。
+                //   完整的详细历史仍在 GeZi.log 和诊断包里，界面只留看得完的那一段。
+                var visible = new List<LogLine>(LogVisibleMaxLines);
+                int omitted = 0;
+                for (int i = _logAll.Count - 1; i >= 0; i--)
                 {
                     var l = _logAll[i];
-                    if (_logVerbose || !l.Detail)
-                        sb.Append(l.Text).Append(Environment.NewLine);
+                    if (l.Trace || (!_logVerbose && l.Detail)) continue;
+                    if (visible.Count >= LogVisibleMaxLines) { omitted++; continue; }
+                    visible.Add(l);
+                }
+                visible.Reverse();
+
+                var sb = new StringBuilder();
+                if (omitted > 0)
+                {
+                    sb.Append("…（更早的 ").Append(omitted)
+                      .Append(" 行已省略，完整日志见 GeZi.log 与诊断包）").Append(Environment.NewLine);
+                }
+                for (int i = 0; i < visible.Count; i++)
+                {
+                    sb.Append(visible[i].Text).Append(Environment.NewLine);
                 }
                 string text = sb.ToString();
+                _logRenderedCount = _logAll.Count;
                 // 反复快速切档位时内容没变就不重新赋值，避免无谓布局
                 if (!string.Equals(LogBox.Text, text, StringComparison.Ordinal))
                 {
@@ -580,7 +680,10 @@ namespace GeZi
                     LogBox.ScrollToEnd();
                 }
             }
-            catch { }
+            catch
+            {
+                // 重画失败只让界面停在上一版文本；_logAll 未受影响，攒够 200 行或切回日志页时 _logViewDirty 会再次触发 RebuildLogBox。
+            }
         }
 
         /// <summary>
@@ -602,13 +705,19 @@ namespace GeZi
             {
                 // 🚨 2026-11-03：启动时先清理过期日志（用户要求「只保留一天」）。
                 //   放在读取之前：这样即使要删的正好是即将恢复的文件，也不会先读进来再删。
-                try { LogStore.PurgeOldLogs(); } catch { }
+                try { LogStore.PurgeOldLogs(); } catch { /* 清理过期日志失败只影响旧日志残留，不挡启动与日志恢复。 */ }
 
                 var lines = LogStore.LoadTail(LogMaxLines);
                 if (lines == null || lines.Count == 0) return;
                 foreach (var raw in lines)
                 {
                     if (string.IsNullOrEmpty(raw)) continue;
+                    // 🚨 2026-11-22：诊断级历史**不回填**。
+                    //   原来把文件里最近 2000 行全塞进界面，于是用户一启动就看见
+                    //   昨天几百条分片重试 —— 「怎么一直在出错」的印象就是这么来的。
+                    //   要看历史就去看 GeZi.log / 诊断包，界面只留该给用户看的。
+                    if (raw.StartsWith("[诊] ", StringComparison.Ordinal))
+                        continue;
                     bool detail = raw.StartsWith("[详] ", StringComparison.Ordinal);
                     _logAll.Add(new LogLine
                     {
@@ -620,7 +729,10 @@ namespace GeZi
                     _logAll.RemoveRange(0, _logAll.Count - LogMaxLines);
                 RebuildLogBox();
             }
-            catch { }
+            catch
+            {
+                // LogStore.LoadTail 内部已 catch 并返回已读到的行，RebuildLogBox 自己也兜底；最坏是本次启动日志区为空，GeZi.log 文件本身还在。
+            }
         }
 
 
@@ -699,10 +811,13 @@ namespace GeZi
                         logText = (logText ?? "") + fatalSb.ToString();
                     }
                 }
-                catch { }
+                catch
+                {
+                    // 这一节只是给诊断包补 startup-error.log 尾部，读不到就少一节；诊断包仍会生成，同方法末尾的 catch 还会记「导出诊断包失败」。
+                }
 
                 string version = "";
-                try { version = typeof(MainWindow).Assembly.GetName().Version.ToString(); } catch { }
+                try { version = typeof(MainWindow).Assembly.GetName().Version.ToString(); } catch { /* version 初始化为空串，程序集版本取不到时诊断包只是少一个版本号，其余字段照常写。 */ }
 
                 var info = new List<KeyValuePair<string, string>>
                 {
@@ -713,8 +828,26 @@ namespace GeZi
                             ThreadsFor(PanKind.Quark), ThreadsFor(PanKind.Uc),
                             ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei),
                             ThreadsFor(PanKind.Baidu))),
-                    new KeyValuePair<string, string>("同时下载任务数", _settings.ConcurrentTasks.ToString()),
+                    new KeyValuePair<string, string>("同时下载任务数", EffectiveConcurrentTasks().ToString()),
+                    // 2026-12-04（T54）：把这几个「当前生效值」写进诊断包。
+                    // 之前调限速/慢连接判据只能靠猜：诊断包里只有并发数，没有限速和下限，
+                    // 用户说「限速没生效」「慢连接乱重连」时无法从现场数据判断。
+                    new KeyValuePair<string, string>("全场限速",
+                        _settings.MaxTotalSpeedKb > 0 ? (_settings.MaxTotalSpeedKb + " KB/s") : "不限"),
+                    new KeyValuePair<string, string>("慢连接下限（夸克/UC/阿里/迅雷/百度）",
+                        string.Format("{0} / {1} / {2} / {3} / {4}",
+                            Util.FormatSize(SlowFloorFor(PanKind.Quark)),
+                            Util.FormatSize(SlowFloorFor(PanKind.Uc)),
+                            Util.FormatSize(SlowFloorFor(PanKind.Aliyun)),
+                            Util.FormatSize(SlowFloorFor(PanKind.Xunlei)),
+                            Util.FormatSize(SlowFloorFor(PanKind.Baidu)))),
+                    new KeyValuePair<string, string>("机械盘并发上限", _settings.HddMaxConcurrency.ToString()),
                     new KeyValuePair<string, string>("下载目录", _settings.OutDir ?? ""),
+                    // 2026-11-22：介质判定与生效的落盘方式写进诊断包。
+                    // 上次掉盘事故里日志一条 [落盘] 都没有，事后完全看不出这块盘被判成了什么 ——
+                    // 现在无论日志有没有打出来，info.txt 里都有结论。
+                    new KeyValuePair<string, string>("下载目录磁盘介质", DescribeOutDirMedia()),
+                    new KeyValuePair<string, string>("落盘方式", DescribeStorageModeChoice()),
                     // 2026-11-01（方案 B）：设置页的分片根目录输入框已删除，
                     // 诊断包里改成如实描述「历史残留目录」，避免用户以为它还影响下载。
                     new KeyValuePair<string, string>("历史分片残留目录",
@@ -734,7 +867,7 @@ namespace GeZi
                 //    补上：当前在用哪家、四家各自的登录/凭证/账号数。
                 //    ⚠️ 只写「有没有、几个」，绝不写 Cookie / token 本身。
                 info.Add(new KeyValuePair<string, string>("当前网盘",
-                    IsLoggedInAny ? PanUrlParser.DisplayNameOf(_activeKind) : "(未登录)"));
+                    IsLoggedInAny ? PanUrlParser.DisplayNameOf(_panAccount.ActiveKind) : "(未登录)"));
                 info.Add(new KeyValuePair<string, string>("当前模式", ShareMode ? "分享链接" : "我的网盘"));
                 foreach (var k in new[] { PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei, PanKind.Baidu })
                 {
@@ -755,6 +888,45 @@ namespace GeZi
                         PanUrlParser.DisplayNameOf(k), state));
                 }
 
+                // 2026-12-04：现场快照。用户报「卡/慢/内存高」时，光有日志文本看不出当时的状态，
+                // 这里补三样：资源曲线的一行、最近的慢操作、以及**值得看的任务现场**
+                // （下载中却没速度、有错误、卡在暂停/取消的任务，最多 30 条）。
+                info.Add(new KeyValuePair<string, string>("资源快照", DiagProbe.DescribeResources()));
+                string slow = DiagProbe.DescribeRecentSlowOps();
+                info.Add(new KeyValuePair<string, string>("最近慢操作",
+                    string.IsNullOrEmpty(slow) ? "(无)" : slow.TrimStart('；')));
+
+                try
+                {
+                    int index = 0;
+                    foreach (var t in _tasks)
+                    {
+                        if (index >= 30) break;
+                        if (t == null) continue;
+
+                        bool interesting =
+                            !string.IsNullOrEmpty(t.Error)
+                            || (t.State == JobState.Downloading && t.Speed < 1)
+                            || t.State == JobState.Paused
+                            || t.State == JobState.Cancelling;
+                        if (!interesting) continue;
+
+                        index++;
+                        info.Add(new KeyValuePair<string, string>(
+                            "任务现场 " + index.ToString("00"),
+                            string.Format("{0} | {1} | {2} | {3}/{4} | {5}/s | 连接 {6} | {7}",
+                                t.Name, t.PanGroup, t.State,
+                                Util.FormatSize(t.Done), Util.FormatSize(t.Total),
+                                Util.FormatSize((long)t.Speed),
+                                t.ActiveConnections,
+                                string.IsNullOrEmpty(t.Error) ? "(无错误)" : t.Error)));
+                    }
+                }
+                catch
+                {
+                    // 任务现场是尽力采集：某一项取值抛了就少几条现场信息，同方法末尾的 catch 会把整次导出失败记进日志。
+                }
+
                 string path = DiagnosticsPack.Create(dlg.FileName, "鸽子下载 GeZi", version, logText, info);
                 LogDetail("诊断包已导出: " + path);
             }
@@ -764,6 +936,48 @@ namespace GeZi
             }
         }
 
+
+        /// <summary>
+        /// 诊断包用：下载目录的磁盘介质一句话（含 USB 总线判定）。
+        /// <para>
+        /// 2026-11-22 加：上次掉盘事故里，日志里一条 <c>[落盘]</c> 都没有，
+        /// 事后完全看不出那块盘被判成了什么（是机械、固态，还是走的 USB）。
+        /// 现在不管日志有没有打出来，info.txt 里都有结论。
+        /// </para>
+        /// </summary>
+        private string DescribeOutDirMedia()
+        {
+            try
+            {
+                string dir = _settings?.OutDir;
+                if (string.IsNullOrEmpty(dir)) return "(下载目录未设置)";
+
+                var kind = DiskMedia.DetectForPath(dir);
+                bool usb = DiskMedia.IsUsbAttached(dir);
+                return DiskMedia.Describe(kind) + (usb ? "，走 USB 总线" : "");
+            }
+            catch (Exception ex)
+            {
+                return "(探测失败: " + ex.Message + ")";
+            }
+        }
+
+        /// <summary>
+        /// 诊断包用：落盘方式当前是「自动」还是「用户固定」、以及最终会走哪个。
+        /// </summary>
+        private string DescribeStorageModeChoice()
+        {
+            try
+            {
+                // 2026-11-22：顺序写已下架，产品恒走共写；这里只报实际行为，
+                // 不再报「自动/固定」那个已经不存在三态。
+                return "共写（先按大小预分配、分段写入；落盘方式已无其它选项）";
+            }
+            catch (Exception ex)
+            {
+                return "(读取失败: " + ex.Message + ")";
+            }
+        }
 
         /// <summary>
         /// 把「会等网络 / 扫磁盘」的按钮统一置灰，避免请求期间被重复触发。
@@ -875,7 +1089,10 @@ namespace GeZi
                 if (IsVisible) return;
                 _tray?.ShowBalloon(title, text);
             }
-            catch { }
+            catch
+            {
+                // _tray?.ShowBalloon 对空托盘是空操作，ShowBalloon 内部也自带 try/catch；失败只少一条气泡，窗口可见时本来就不该弹。
+            }
         }
 
 
@@ -975,7 +1192,10 @@ namespace GeZi
                     if (snap.Stalled) hit.StalledOnce = true;
                 }
             }
-            catch { }
+            catch
+            {
+                // 这次快照没落到任务行没关系：引擎每隔一段时间推一次，同一批 ActiveConnections/WorkerCount 会被下一次快照覆盖。
+            }
         }
 
 
@@ -992,6 +1212,63 @@ namespace GeZi
         private void RefreshPlayerStatus()
         {
             ApplyPlayerStatus(PlayerLocator.Find());
+            // 2026-12-06：播放器能不能用不只看 VLC 在不在，还看下载目录是什么盘。
+            RefreshPlayerHddMask();
+        }
+
+
+        /// <summary>
+        /// 下载目录在机械盘上时，把播放器卡整块做「不可用」处理。
+        /// <para>
+        /// 2026-12-06（用户要求）：机械盘上边下边看在物理层面就不成立 ——
+        /// 随机读取磁头在写入的同时跳来跳去，读到的是碎片。
+        /// 但像素图的片子已经在下了，卡片还在那里显示「VLC 已就绪」就是误导。
+        /// 现在整卡模糊降淡、盖一层毛玻璃，中间浮一个圆形感叹号和一行结论。
+        /// </para>
+        /// <para>
+        /// 判据用 <c>DiskMedia.DetectForPath</c>（它优先返回 <c>--force-hdd</c> 的强制值，
+        /// 所以诊断开关天然生效）。下载目录为空时用 <c>EffectiveOutDir()</c>
+        /// 的兜底值，避免「没填路径就以为是固态盘」。
+        /// </para>
+        /// </summary>
+        private void RefreshPlayerHddMask()
+        {
+            if (PlayerHddVeil == null || PlayerHddHint == null || PlayerCardContent == null) return;
+            try
+            {
+                string dir = (_settings != null ? _settings.OutDir : null ?? "").Trim();
+                if (dir.Length == 0) dir = EffectiveOutDir();
+
+                var kind = GeZi.DownloadEngine.Storage.DiskMedia.DetectForPath(dir);
+                bool hdd = kind == GeZi.DownloadEngine.Storage.DiskMediaKind.Hdd;
+
+                PlayerHddVeil.Visibility = hdd ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+                PlayerHddHint.Visibility = hdd ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+                if (hdd)
+                {
+                    PlayerCardContent.Opacity = 0.35;
+                    var blur = PlayerCardContent.Effect as System.Windows.Media.Effects.BlurEffect;
+                    if (blur == null)
+                    {
+                        blur = new System.Windows.Media.Effects.BlurEffect
+                        {
+                            KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
+                            Radius = 6,
+                        };
+                        PlayerCardContent.Effect = blur;
+                    }
+                    blur.Radius = 6;
+                }
+                else
+                {
+                    PlayerCardContent.Opacity = 1.0;
+                    PlayerCardContent.Effect = null;
+                }
+            }
+            catch
+            {
+                // 遮罩是**显示层**判断：探测失败时按「可用」处理（不遮），不能因为一块盘探不出转速就把播放器卡封掉。
+            }
         }
 
 
@@ -1095,7 +1372,10 @@ namespace GeZi
                     .ConvertFromString(colorHex);
                 return new System.Windows.Media.SolidColorBrush(c);
             }
-            catch { }
+            catch
+            {
+                // 颜色串解析失败立刻落到下面的 TextPrimaryBrush ?? Brushes.Black，状态文字仍有可读颜色。
+            }
 
             return (TryFindResource("TextPrimaryBrush") as System.Windows.Media.Brush)
                    ?? System.Windows.Media.Brushes.Black;

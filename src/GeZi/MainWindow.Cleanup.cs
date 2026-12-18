@@ -25,7 +25,7 @@ namespace GeZi
     /// <summary>
     /// 「为取直链而转存」的临时文件清理。
     /// <para>
-    /// 阿里 / 迅雷分享**必须转存**才能拿到直链（不像夸克 / UC 可以免转存），
+    /// 阿里 / 迅雷 / 百度分享**必须转存**才能拿到直链（不像夸克 / UC 可以免转存），
     /// 于是每下一个文件都会在用户自己网盘里留一份副本。这份副本：
     /// </para>
     /// <list type="bullet">
@@ -39,235 +39,248 @@ namespace GeZi
     /// </summary>
     public partial class MainWindow
     {
-        /// <summary>待清理记录，形如 <c>"2|fileId"</c>（前段是 PanKind 的整数值）。</summary>
-        private readonly HashSet<string> _storedJournal =
-            new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>转存清理（2026-12-05 收口到 StoredCleanupService；字段与实现都在那边）。</summary>
+        private readonly StoredCleanupService _cleanupService;
 
-        private bool _storedJournalLoaded;
-        private bool _storedSweepStarted;
-
-        /// <summary>
-        /// 目标路径 → 下载条目。任务终态时靠它找回 <see cref="DownloadItem.StoredIds"/>。
-        /// <para>
-        /// 为什么不用 dest 直接存 id 列表：直链过期重取链时 <c>RefreshLinkAsync</c> 会往
-        /// **同一个 DownloadItem 实例**里追加新 id，共享实例才能自动累积。
-        /// </para>
-        /// </summary>
-        private readonly Dictionary<string, DownloadItem> _itemByDest =
+        // —— 百度适配层（fork 特性，上游 StoredCleanupService 不认识这条规则）——
+        // 百度转存文件是续传重取直链的来源：失败/取消时必须保留，只有下载完成
+        // （或用户明确删除任务）才删除；启动兜底清扫也绝不能删百度。
+        // 服务的公开接口只有 Track/Note/Cleanup(dest)/Sweep，没有「按 dest 看 kind」
+        // 也没有「保留」语义，所以这里留一份 dest→item 的影子表做裁决：
+        //   · 百度 NoteStored 只记进 item，不进服务的 journal —— 服务的 Sweep
+        //     永远看不到百度记录，自然不会误删（与 fork 原来 Sweep 跳过百度等效）；
+        //   · 终态双参入口先查影子表：百度未完成 → 保留并留着影子表项，
+        //     等续传完成或用户删任务时再删；百度完成 → 本文件直接删；
+        //   · 其余四家原样转发服务，记账/journal/崩溃恢复全走上游机制。
+        // ⚠️ 配套要求：StoredCleanupService.SweepStaleStoredAsync 最好再加一道
+        //    「跳过 PanKind.Baidu」—— 旧版 fork 的 journal 里可能已有百度记录，
+        //    本文件 Sweep 前会先把它们从 journal 文件里摘掉（见 StripBaiduJournalRecords），
+        //    但若服务已把 journal 读进内存，文件层摘除就拦不住内存里那份。
+        private readonly Dictionary<string, DownloadItem> _cleanupItemByDest =
             new Dictionary<string, DownloadItem>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>登记「这个目标路径对应哪个下载条目」，供终态清理反查。</summary>
+        /// <summary>影子表与服务记账的锁：换链回调在线程池线程上也会 NoteStored。</summary>
+        private readonly object _cleanupLock = new object();
+
         private void TrackItemForDest(string dest, DownloadItem item)
         {
             if (string.IsNullOrEmpty(dest) || item == null) return;
-            _itemByDest[dest] = item;
-        }
-
-        private static string StoredJournalPath
-        {
-            get
+            lock (_cleanupLock)
             {
-                string dir = null;
-                try { dir = Path.GetDirectoryName(typeof(MainWindow).Assembly.Location); }
-                catch { }
-                if (string.IsNullOrEmpty(dir)) dir = AppDomain.CurrentDomain.BaseDirectory;
-                return Path.Combine(dir ?? ".", "GeZi.cleanup.txt");
+                _cleanupItemByDest[dest] = item;
+                _cleanupService.TrackItemForDest(dest, item);
             }
         }
 
-        private static string StoredRecord(PanKind kind, string id)
-        {
-            return ((int)kind).ToString() + "|" + id;
-        }
-
-        private void LoadStoredJournal()
-        {
-            if (_storedJournalLoaded) return;
-            _storedJournalLoaded = true;
-            try
-            {
-                if (!File.Exists(StoredJournalPath)) return;
-                foreach (string line in File.ReadAllLines(StoredJournalPath, Encoding.UTF8))
-                {
-                    string s = (line ?? "").Trim();
-                    if (s.Length > 2 && s.IndexOf('|') > 0)
-                        _storedJournal.Add(s);
-                }
-            }
-            catch { }
-        }
-
-        private void SaveStoredJournal()
-        {
-            try
-            {
-                if (_storedJournal.Count == 0)
-                {
-                    if (File.Exists(StoredJournalPath)) File.Delete(StoredJournalPath);
-                    return;
-                }
-                var sb = new StringBuilder();
-                foreach (string rec in _storedJournal) sb.AppendLine(rec);
-                File.WriteAllText(StoredJournalPath, sb.ToString(), Encoding.UTF8);
-            }
-            catch { }
-        }
-
-        /// <summary>
-        /// 把一次转存记进 item，并落盘到日志（防崩溃漏清理）。
-        /// 取链成功时调用；直链过期重取链时会再调一次。
-        /// </summary>
         private void NoteStored(DownloadItem item, PanKind kind, string storedId)
         {
             if (item == null || string.IsNullOrEmpty(storedId)) return;
-            item.StoredKind = kind;
-            item.AddStored(storedId);
-
-            LoadStoredJournal();
-            if (_storedJournal.Add(StoredRecord(kind, storedId)))
-                SaveStoredJournal();
-        }
-
-        /// <summary>按网盘分组取一个可用的客户端（优先当前实例 / 缓存实例，最后临时新建）。</summary>
-        private IPanProvider ResolveProviderForCleanup(PanKind kind)
-        {
-            if (_ownProvider != null && _activeKind == kind) return _ownProvider;
-
-            IPanProvider cached;
-            if (_providerCache != null && _providerCache.TryGetValue(kind, out cached) && cached != null)
-                return cached;
-
-            try { return CreateProviderFor(kind); }
-            catch { return null; }
+            lock (_cleanupLock)
+            {
+                if (kind == PanKind.Baidu)
+                {
+                    // 百度不进 journal：启动清扫不删、失败保留，靠影子表在
+                    // 完成/删任务时删（见上方适配层注释）。
+                    item.StoredKind = kind;
+                    item.AddStored(storedId);
+                    return;
+                }
+                _cleanupService.NoteStored(item, kind, storedId);
+            }
         }
 
         /// <summary>
-        /// 任务终态清理入口：按目标路径找到对应条目并清理它的临时转存。
-        /// 用后即摘，避免字典常驻。
+        /// 按 dest 记一次转存（续传取链/下载中换链用：那两条路手里没有 DownloadItem）。
+        /// 同 dest 已有条目就往它身上累计，没有就建一个只装转存 id 的条目并登记。
         /// </summary>
-        private async Task CleanupStoredForDestAsync(string dest, bool completed)
+        private void NoteStoredForDest(string dest, PanKind kind, string storedId)
+        {
+            if (string.IsNullOrEmpty(dest) || string.IsNullOrEmpty(storedId)) return;
+            lock (_cleanupLock)
+            {
+                DownloadItem item;
+                if (!_cleanupItemByDest.TryGetValue(dest, out item) || item == null)
+                {
+                    item = new DownloadItem { StoredKind = kind, PanKind = kind };
+                    _cleanupItemByDest[dest] = item;
+                    _cleanupService.TrackItemForDest(dest, item);
+                }
+                if (kind == PanKind.Baidu)
+                {
+                    item.StoredKind = kind;
+                    item.AddStored(storedId);
+                }
+                else
+                {
+                    _cleanupService.NoteStored(item, kind, storedId);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 单参入口 = 用户明确删除任务（右键删除/FinishDelete）：五家转存副本都删，
+        /// 百度也不再为续传保留。仍尊重「自动清理转存文件」开关。
+        /// </summary>
+        private Task CleanupStoredForDestAsync(string dest)
+            => CleanupStoredForDestCoreAsync(dest, baiduMayDelete: true);
+
+        /// <summary>
+        /// 终态入口：<paramref name="completed"/> 为 false（失败/取消/跳过）时
+        /// 百度转存文件保留给续传复用，其余四家照常清理。
+        /// </summary>
+        private Task CleanupStoredForDestAsync(string dest, bool completed)
+            => CleanupStoredForDestCoreAsync(dest, baiduMayDelete: completed);
+
+        private async Task CleanupStoredForDestCoreAsync(string dest, bool baiduMayDelete)
         {
             if (string.IsNullOrEmpty(dest)) return;
+
             DownloadItem item;
-            if (!_itemByDest.TryGetValue(dest, out item)) return;
-            _itemByDest.Remove(dest);
-            await CleanupStoredForItemAsync(item, completed).ConfigureAwait(true);
+            lock (_cleanupLock)
+            {
+                _cleanupItemByDest.TryGetValue(dest, out item);
+            }
+
+            if (item != null && item.StoredKind == PanKind.Baidu && item.StoredIds.Count > 0)
+            {
+                if (!baiduMayDelete)
+                {
+                    // 保留影子表项：续传完成或用户删任务时还要靠它找到这批 id。
+                    LogDetail("已保留百度网盘转存文件 " + item.StoredIds.Count + " 个，以便续传时复用");
+                    return;
+                }
+                lock (_cleanupLock)
+                {
+                    DownloadItem cur;
+                    if (_cleanupItemByDest.TryGetValue(dest, out cur)
+                        && ReferenceEquals(cur, item))
+                        _cleanupItemByDest.Remove(dest);
+                }
+                await CleanupBaiduStoredAsync(item).ConfigureAwait(true);
+                return;
+            }
+
+            lock (_cleanupLock)
+            {
+                _cleanupItemByDest.Remove(dest);
+            }
+            await _cleanupService.CleanupStoredForDestAsync(dest).ConfigureAwait(true);
         }
 
         /// <summary>
-        /// 任务终态清理：删掉这个任务为取链而转存的所有副本。
-        /// 失败只记日志 —— 清理是收尾工作，绝不能因此把已完成的任务标成失败。
+        /// 删百度转存副本（下载完成/用户删任务时）。语义与服务的
+        /// CleanupStoredForItemAsync 对齐：先清记账、再看 AutoClean 开关、
+        /// 失败只记日志，绝不能把已完成的任务拖成失败。
         /// </summary>
-        private async Task CleanupStoredForItemAsync(DownloadItem item, bool completed)
+        private async Task CleanupBaiduStoredAsync(DownloadItem item)
         {
-            if (item == null || item.StoredIds.Count == 0) return;
-
-            // 百度转存文件是续传重取直链的来源：失败/取消时必须保留，
-            // 只有下载完成才删除。记账与日志也保留，启动兜底同样跳过百度。
-            if (item.StoredKind == PanKind.Baidu && !completed)
+            List<string> ids;
+            lock (_cleanupLock)
             {
-                LogDetail("已保留百度网盘转存文件 " + item.StoredIds.Count + " 个，以便续传时复用");
-                return;
+                ids = item.StoredIds.ToList();
+                item.StoredIds.Clear();
             }
+            if (ids.Count == 0) return;
 
-            // 🚨🚨 2026-11-02 修「设置里的『下载完成后自动清理转存文件』对阿里/迅雷无效」。
-            //
-            //   根因：转存清理有**两条独立路径** ——
-            //     ① CleanupTransferredAsync（夸克/UC 那条，看 _settings.AutoClean）；
-            //     ② 本方法（阿里/迅雷那条，走 provider.CleanupStoredAsync）——
-            //        **完全没检查 AutoClean**，无条件删。
-            //   用户关掉这个开关后，阿里/迅雷的转存副本照样被删，设置形同虚设。
-            //
-            //   ⚠️ 但要注意：**关掉开关不等于不清理内存记账**。
-            //     上面那两行 Clear / 落盘必须照常执行 —— 否则 item.StoredIds 会一直挂着，
-            //     下次任务终态又会被重复处理，日志里刷一堆无意义的记录。
-            //     所以判据放在**取完 ids、清完记账之后**，只跳过真正的网络删除。
-            var ids = item.StoredIds.ToList();
-            item.StoredIds.Clear();
-
-            LoadStoredJournal();
-            foreach (string id in ids) _storedJournal.Remove(StoredRecord(item.StoredKind, id));
-            SaveStoredJournal();
-
-            // 记账已清完（见方法开头），这里才决定要不要真的去网盘删。
-            if (_settings == null || !_settings.AutoClean)
+            // 与 IStoredCleanupHost.AutoClean 同一语义：拿不到设置就当开着。
+            if (_settings != null && !_settings.AutoClean)
             {
                 LogDetail("已保留网盘转存文件 " + ids.Count + " 个（"
-                    + PanUrlParser.DisplayNameOf(item.StoredKind) + "，可在设置里关闭自动清理）");
+                    + PanUrlParser.DisplayNameOf(PanKind.Baidu) + "，可在设置里关闭自动清理）");
                 return;
             }
 
-            IPanProvider provider = ResolveProviderForCleanup(item.StoredKind);
+            IPanProvider provider = ResolveProviderForCleanup(PanKind.Baidu);
             if (provider == null)
             {
-                LogDetail("临时转存清理跳过（" + PanUrlParser.DisplayNameOf(item.StoredKind) + " 无可用客户端）");
+                LogDetail("临时转存清理跳过（" + PanUrlParser.DisplayNameOf(PanKind.Baidu) + " 无可用客户端）");
                 return;
             }
 
             try
             {
                 await provider.CleanupStoredAsync(ids).ConfigureAwait(true);
-                LogDetail("已清理临时转存 " + ids.Count + " 项（" + PanUrlParser.DisplayNameOf(item.StoredKind) + "）");
+                LogDetail("已清理临时转存 " + ids.Count + " 项（" + PanUrlParser.DisplayNameOf(PanKind.Baidu) + "）");
             }
             catch (Exception ex)
             {
-                LogDetail("临时转存清理失败（" + PanUrlParser.DisplayNameOf(item.StoredKind) + "）: " + ex.Message);
+                LogDetail("临时转存清理失败（" + PanUrlParser.DisplayNameOf(PanKind.Baidu) + "）: " + ex.Message);
             }
         }
 
-        /// <summary>
-        /// 启动兜底：上一次运行崩溃 / 被强杀时来不及清理的转存，在登录态就绪后扫一遍删掉。
-        /// 只跑一次；必须在**至少一家网盘登录成功后**才调，否则客户端没凭证删不掉。
-        /// </summary>
         private async Task SweepStaleStoredAsync()
         {
-            if (_storedSweepStarted) return;
-            if (!IsLoggedInAny) return;
+            StripBaiduJournalRecords();
+            await _cleanupService.SweepStaleStoredAsync().ConfigureAwait(true);
+        }
 
-            LoadStoredJournal();
-            if (_storedJournal.Count == 0) return;
-
-            _storedSweepStarted = true;
-
-            // 先按 kind 分组，避免为每家网盘反复建客户端。
-            var byKind = new Dictionary<PanKind, List<string>>();
-            foreach (string rec in _storedJournal.ToList())
+        /// <summary>
+        /// 启动清扫前把 journal 文件里的百度记录摘掉：旧版 fork 会把百度转存
+        /// 写进 GeZi.cleanup.txt，而上游服务的 Sweep 不认识「百度要保留给续传」，
+        /// 直接扫会把续传要复用的转存文件删掉。摘掉的记录不回写 —— 百度副本
+        /// 本来就靠完成/删任务时清理，journal 里留着只会等来误删。
+        /// </summary>
+        private void StripBaiduJournalRecords()
+        {
+            try
             {
-                int sep = rec.IndexOf('|');
-                if (sep <= 0) continue;
-                int k;
-                if (!int.TryParse(rec.Substring(0, sep), out k)) continue;
-                PanKind kind = (PanKind)k;
-                List<string> list;
-                if (!byKind.TryGetValue(kind, out list))
+                string dir = null;
+                try { dir = Path.GetDirectoryName(typeof(MainWindow).Assembly.Location); }
+                catch
                 {
-                    list = new List<string>();
-                    byKind[kind] = list;
+                    // Assembly.Location 取不到时退回 BaseDirectory，与服务里的 journal 路径算法一致。
                 }
-                list.Add(rec.Substring(sep + 1));
-            }
+                if (string.IsNullOrEmpty(dir)) dir = AppDomain.CurrentDomain.BaseDirectory;
+                string path = Path.Combine(dir ?? ".", "GeZi.cleanup.txt");
+                if (!File.Exists(path)) return;
 
-            foreach (var kv in byKind)
+                string baiduPrefix = ((int)PanKind.Baidu).ToString() + "|";
+                var lines = File.ReadAllLines(path, Encoding.UTF8);
+                var kept = lines
+                    .Where(l => !((l ?? "").Trim().StartsWith(baiduPrefix, StringComparison.Ordinal)))
+                    .ToList();
+                if (kept.Count == lines.Length) return;
+
+                LogDetail("启动清扫前已摘除 " + (lines.Length - kept.Count)
+                    + " 条百度转存记录（保留给续传复用，不参与启动清理）");
+                if (kept.Count == 0)
+                    File.Delete(path);
+                else
+                    File.WriteAllLines(path, kept, Encoding.UTF8);
+            }
+            catch (Exception ex)
             {
-                // 百度转存文件可能仍被未完成任务续传复用，启动兜底不删除。
-                if (kv.Key == PanKind.Baidu) continue;
-                IPanProvider provider = ResolveProviderForCleanup(kv.Key);
-                if (provider == null) continue;   // 这家还没登录，留着下次再清
-                try
-                {
-                    await provider.CleanupStoredAsync(kv.Value).ConfigureAwait(true);
-                    foreach (string id in kv.Value)
-                        _storedJournal.Remove(StoredRecord(kv.Key, id));
-                    LogDetail("启动清理遗留临时转存 " + kv.Value.Count + " 项（"
-                        + PanUrlParser.DisplayNameOf(kv.Key) + "）");
-                }
-                catch (Exception ex)
-                {
-                    LogDetail("启动清理临时转存失败（" + PanUrlParser.DisplayNameOf(kv.Key) + "）: " + ex.Message);
-                }
+                // 摘除失败不能挡住其余四家的启动清扫；最坏情况是百度旧记录被扫掉，
+                // 日志里留痕，续传时重新转存即可恢复。
+                LogDetail("摘除百度转存 journal 记录失败: " + ex.Message);
             }
+        }
 
-            SaveStoredJournal();
+        // —— IStoredCleanupHost：只交出服务真正需要的四样，别的一概不暴露 ——
+        IPanProvider IStoredCleanupHost.ResolveProvider(PanKind kind) => ResolveProviderForCleanup(kind);
+
+        bool IStoredCleanupHost.IsLoggedInAny => IsLoggedInAny;
+
+        // 老代码判的是「拿不到设置就当开着」；这条语义必须原样保留（设置读失败时用户没关过开关）。
+        bool IStoredCleanupHost.AutoClean => _settings == null || _settings.AutoClean;
+
+        void IStoredCleanupHost.LogDetail(string msg) => LogDetail(msg);
+
+        /// <summary>按网盘分组取一个可用的客户端（优先当前实例 / 缓存实例，最后临时新建）。</summary>
+        private IPanProvider ResolveProviderForCleanup(PanKind kind)
+        {
+            if (_panAccount.OwnProvider != null && _panAccount.ActiveKind == kind) return _panAccount.OwnProvider;
+
+            IPanProvider cached;
+            if (_panAccount.ProviderCache != null && _panAccount.ProviderCache.TryGetValue(kind, out cached) && cached != null)
+                return cached;
+
+            try { return CreateProviderFor(kind); }
+            catch
+            {
+                // 建不出客户端（没凭证/凭证残缺）就返回 null：调用方按「无可用客户端」跳过清理并记日志。
+                return null;
+            }
         }
     }
 }
