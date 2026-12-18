@@ -157,7 +157,7 @@ namespace GeZi
 
         private readonly List<string> _pendingCleanupFids = new List<string>();
 
-        private readonly object _cleanupLock = new object();
+        // _cleanupLock 已收口到 MainWindow.Cleanup.cs（上游转存清理重构），此处不再重复声明。
 
 
         /// <summary>当前登录账号状态（客户端、四家缓存、登录过期、容量显示态都归它）。字段初始化器，无依赖。</summary>
