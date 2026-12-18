@@ -89,7 +89,7 @@ namespace GeZi.Core.Support
         {
             string dataDir = Path.Combine(InstallDir, "data");
             string localAppData = "";
-            try { localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } catch { }
+            try { localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } catch { /* 取不到旧目录就不迁移，不影响安装目录内运行 */ }
 
             string[] sources =
             {
@@ -124,7 +124,7 @@ namespace GeZi.Core.Support
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
                 File.Copy(source, target, false);
             }
-            catch { }
+            catch { /* 单个文件迁移失败不阻断启动，旧数据仍在原处可手动拷贝 */ }
         }
 
         private static void CopyDirectoryIfMissing(string source, string target)
@@ -138,7 +138,7 @@ namespace GeZi.Core.Support
                 foreach (string dir in Directory.GetDirectories(source))
                     CopyDirectoryIfMissing(dir, Path.Combine(target, Path.GetFileName(dir)));
             }
-            catch { }
+            catch { /* 目录迁移失败不阻断启动，理由同 CopyIfMissing */ }
         }
     }
 }

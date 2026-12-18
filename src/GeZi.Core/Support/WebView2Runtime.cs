@@ -162,10 +162,11 @@ namespace GeZi.Core.Support
         /// 也避免与本机 Edge 的会话互相干扰（同类项目 wenxi 在 Windows 上同样用隔离配置）。
         /// </para>
         /// <para>
-        /// <b>三级回退（实测必需）：</b>
-        /// 优先 <c>%LOCALAPPDATA%\GeZi\webview2</c>；该路径被 ACL/安全软件拒绝时
-        /// （实测会抛 UnauthorizedAccessException）退到 <c>%TEMP%</c>；
-        /// 再不行退到程序目录下的 <c>webview2-data</c>。全失败才返回 null。
+        /// <b>只写安装目录（fork 定规）：</b>数据目录固定在安装目录的
+        /// <c>data\webview2</c>（<c>AppPaths.DataDir</c>）下，绝不回退
+        /// <c>%TEMP%</c> / <c>%LOCALAPPDATA%</c>，也不让调用方退回 WebView2
+        /// 默认目录。探测写入失败也照样返回这个路径；安装目录不可写时
+        /// 启动期已弹窗退出（见 App.OnStartup），不会走到这里才发现。
         /// </para>
         /// <para>
         /// <b>为什么要能固定：</b>登录窗口如果每次都换新目录，用户每打开一次就得重登一次，
@@ -223,7 +224,7 @@ namespace GeZi.Core.Support
                 if (System.IO.Directory.Exists(dir))
                     System.IO.Directory.Delete(dir, true);
             }
-            catch { }
+            catch { /* 登录窗口已关，隔离目录是「清理更好」的残留物；删不掉只多占磁盘，不能让关闭流程失败。 */ }
         }
     }
 }

@@ -24,7 +24,14 @@ namespace GeZi.Providers.Baidu
         public const string TransferRoot = "/GeZi转存";
 
         public const string CookieBduss = "BDUSS";
+        public const string CookieStoken = "STOKEN";
+        public const string CookieBaiduid = "BAIDUID";
+        public const string CookiePtoken = "PTOKEN";
         public const string CookieBdclnd = "BDCLND";
+
+        /// <summary>百度网页接口公共参数（缺了 /api/list 等接口会回 3xx/-6）。</summary>
+        public const string Channel = "chunlei";
+        public const string AppId = "250528";
 
         public const string ApiUserAgent =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +

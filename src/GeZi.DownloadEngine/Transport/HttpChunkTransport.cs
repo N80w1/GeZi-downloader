@@ -44,7 +44,7 @@ namespace GeZi.DownloadEngine.Transport
             for (int redirect = 0; ; redirect++)
             {
                 HttpWebRequest req = CreateRequest(request, currentUri, originalUri);
-                using (cancel.Register(() => { try { req.Abort(); } catch { } }))
+                using (cancel.Register(() => { try { req.Abort(); } catch { /* 取消回调可能落在请求已结束之后，此时 Abort 可能抛；取消本身已经生效。 */ } }))
                 {
                     WebResponse resp;
                     try
@@ -65,7 +65,7 @@ namespace GeZi.DownloadEngine.Transport
                     if (http != null && IsRedirect(status))
                     {
                         string location = http.Headers["Location"];
-                        try { resp.Close(); } catch { }
+                        try { resp.Close(); } catch { /* 重定向响应体不用读，关闭失败只影响连接复用，不影响跟随重定向。 */ }
                         if (string.IsNullOrEmpty(location))
                             throw new InvalidOperationException("下载直链重定向缺少目标地址，已停止下载。");
                         if (redirect >= MaxRedirects)
@@ -109,6 +109,9 @@ namespace GeZi.DownloadEngine.Transport
                         result.LastModified = http.Headers["Last-Modified"];
                     }
 
+                    // 只读诊断：记一条活跃连接，ChunkResponse.Dispose 里配对减掉。
+                    ConnectionCounter.OnOpened();
+                    result.Counted = true;
                     return result;
                 }
             }

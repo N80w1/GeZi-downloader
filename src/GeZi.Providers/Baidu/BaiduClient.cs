@@ -49,12 +49,17 @@ namespace GeZi.Providers.Baidu
         private string _lastError = "";
         private string _bdstoken = "";
         private string _randsk = "";
+        // 会话 Cookie 罐：初始为登录捕获的 Cookie，之后把服务端每次下发的
+        // Set-Cookie（BAIDUID/STOKEN/BDCLND 等）合并进来并在后续请求回送。
+        // 没有它，分享页会在 pan/passport 之间来回重定向直到超限。
+        private readonly Dictionary<string, string> _jar;
         private ShareContext _shareCtx;
         private bool _disposed;
 
         public BaiduClient(string cookie = null, string apiBase = null)
         {
             _cookie = cookie ?? "";
+            _jar = ParseCookiePairs(_cookie);
             _apiBase = string.IsNullOrEmpty(apiBase) ? BaiduConstants.ApiBase : apiBase.TrimEnd('/');
             _handler = new HttpClientHandler
             {
@@ -113,21 +118,59 @@ namespace GeZi.Providers.Baidu
             get { return _lastError ?? ""; }
         }
 
-        /// <summary>廉价预检：Cookie 里是否有非空 BDUSS。</summary>
+        /// <summary>
+        /// 廉价预检：BDUSS 与 STOKEN 是否都在。只带 BDUSS 时 uinfo 能过，
+        /// 但 /api/list、分享页会被判登录态失效——必须在登录捕获阶段就挡住，
+        /// 提示重新登录，而不是放行后到处失败。
+        /// </summary>
         public static bool LooksLikeCompleteBaiduCookie(string cookie)
         {
             if (string.IsNullOrEmpty(cookie))
                 return false;
-            string bduss;
-            return ParseCookiePairs(cookie).TryGetValue(BaiduConstants.CookieBduss, out bduss)
-                && !string.IsNullOrWhiteSpace(bduss);
+            var pairs = ParseCookiePairs(cookie);
+            string bduss, stoken;
+            return pairs.TryGetValue(BaiduConstants.CookieBduss, out bduss)
+                && !string.IsNullOrWhiteSpace(bduss)
+                && pairs.TryGetValue(BaiduConstants.CookieStoken, out stoken)
+                && !string.IsNullOrWhiteSpace(stoken);
+        }
+
+        /// <summary>logid = BAIDUID 的 Base64（百度网页接口公共参数）。无 BAIDUID 返回空串。</summary>
+        public static string BuildLogId(string cookie)
+        {
+            string baiduid;
+            if (string.IsNullOrEmpty(cookie)
+                || !ParseCookiePairs(cookie).TryGetValue(BaiduConstants.CookieBaiduid, out baiduid)
+                || string.IsNullOrWhiteSpace(baiduid))
+                return "";
+            return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(baiduid));
+        }
+
+        /// <summary>百度网页接口公共参数：缺了 /api/list 等接口会回 3xx/errno=-6。</summary>
+        public static Dictionary<string, string> BuildCommonParams(string cookie, string bdstoken)
+        {
+            var d = new Dictionary<string, string>
+            {
+                { "channel", BaiduConstants.Channel },
+                { "web", "1" },
+                { "app_id", BaiduConstants.AppId },
+                { "clienttype", "0" },
+            };
+            string logid = BuildLogId(cookie);
+            if (!string.IsNullOrEmpty(logid))
+                d["logid"] = logid;
+            if (!string.IsNullOrEmpty(bdstoken))
+                d["bdstoken"] = bdstoken;
+            return d;
         }
 
         public async Task<(bool ok, string nick)> ValidateAsync(CancellationToken cancel = default)
         {
             if (!IsLoggedIn)
             {
-                _lastError = "百度网盘未登录，请先登录。";
+                _lastError = string.IsNullOrEmpty(_cookie)
+                    ? "百度网盘未登录，请先登录。"
+                    : "百度网盘登录态不完整（缺 STOKEN），请重新登录。";
                 return (false, "");
             }
 
@@ -201,8 +244,10 @@ namespace GeZi.Providers.Baidu
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                // 容量失败不能静默吞成 0：把带 errno 的原因留给界面/日志。
+                _lastError = ex.Message;
                 return new PanSpaceInfo();
             }
         }
@@ -418,8 +463,8 @@ namespace GeZi.Providers.Baidu
             if (_disposed)
                 return;
             _disposed = true;
-            try { _http.Dispose(); } catch { }
-            try { _handler.Dispose(); } catch { }
+            try { _http.Dispose(); } catch { /* 释放失败无后果，进程级资源随退出回收 */ }
+            try { _handler.Dispose(); } catch { /* 同上 */ }
         }
 
         // ---------------- 分享解析 / 转存 ----------------
@@ -437,17 +482,18 @@ namespace GeZi.Providers.Baidu
             string url = shareRef.ShareId.StartsWith("1", StringComparison.Ordinal)
                 ? _apiBase + "/s/" + Uri.EscapeDataString(shareRef.ShareId)
                 : _apiBase + "/share/init?surl=" + Uri.EscapeDataString(surl);
-            string html = await GetTextAsync(url, cancel).ConfigureAwait(false);
+            var page = await GetTextWithUrlAsync(url, cancel).ConfigureAwait(false);
+            string html = page.Text;
 
-            string shareId = MatchFirst(html,
-                "\"shareid\"\\s*:\\s*\"?(\\d+)\"?",
-                "(?<![A-Za-z0-9_])shareid\\s*[:=]\\s*\"?(\\d+)\"?");
-            string uk = MatchFirst(html,
-                "\"uk\"\\s*:\\s*\"?(\\d+)\"?",
-                "(?<![A-Za-z0-9_])uk\\s*[:=]\\s*\"?(\\d+)\"?");
+            string shareId, uk;
+            ParseSharePage(html, out shareId, out uk);
 
             if (string.IsNullOrEmpty(shareId) || string.IsNullOrEmpty(uk))
             {
+                // Cookie 不全时分享页会跳到 passport 登录页，不能误报链接无效。
+                if (page.FinalUrl.IndexOf("passport.baidu.com", StringComparison.OrdinalIgnoreCase) >= 0
+                    || LooksLikeLoginPage(html))
+                    throw new QuarkApiException("百度网盘登录态不完整，请重新登录百度网盘后再解析分享。");
                 if (html.IndexOf("验证码", StringComparison.Ordinal) >= 0)
                     throw new QuarkApiException("百度网盘要求输入验证码，请先在网页版打开这个分享完成验证，再回来解析。");
                 throw new QuarkApiException("百度网盘分享链接无效或已失效。");
@@ -509,13 +555,16 @@ namespace GeZi.Providers.Baidu
         private async Task<object> FetchShareListRawAsync(ShareContext ctx, string dir, int page,
             CancellationToken cancel)
         {
+            var query = Query("shareid", ctx.ShareId, "uk", ctx.Uk, "order", "other", "desc", "1",
+                "showempty", "0", "web", "1", "page", page.ToString(CultureInfo.InvariantCulture),
+                "num", BaiduConstants.SharePageSize.ToString(CultureInfo.InvariantCulture));
+            // 根目录必须带 root=1，子目录才带 dir；根目录带 dir=/ 会被判参数错误。
+            if (string.IsNullOrEmpty(dir) || dir == "/")
+                query["root"] = "1";
+            else
+                query["dir"] = dir;
             return await RequestJsonAsync(HttpMethod.Get,
-                _apiBase + "/share/list",
-                Query("shareid", ctx.ShareId, "uk", ctx.Uk, "order", "other", "desc", "1",
-                    "showempty", "0", "web", "1", "page", page.ToString(CultureInfo.InvariantCulture),
-                    "num", BaiduConstants.SharePageSize.ToString(CultureInfo.InvariantCulture),
-                    "dir", dir),
-                null, cancel).ConfigureAwait(false);
+                _apiBase + "/share/list", query, null, cancel).ConfigureAwait(false);
         }
 
         private async Task TransferAsync(ShareContext ctx, List<long> fsIds, string targetDir,
@@ -718,7 +767,14 @@ namespace GeZi.Providers.Baidu
         private async Task<object> RequestJsonAsync(HttpMethod method, string url,
             Dictionary<string, string> query, Dictionary<string, string> form, CancellationToken cancel)
         {
-            var result = await SendAsync(method, url, query, form, cancel, false).ConfigureAwait(false);
+            // 所有 pan.baidu.com 接口统一补网页公共参数（显式传的同名参数优先）。
+            var merged = BuildCommonParams(BuildCookieHeader(), _bdstoken);
+            if (query != null)
+            {
+                foreach (var kv in query)
+                    merged[kv.Key] = kv.Value;
+            }
+            var result = await SendAsync(method, url, merged, form, cancel, false).ConfigureAwait(false);
             if (result.Status == 401 || result.Status == 403 || (result.Status >= 300 && result.Status < 400))
                 throw new QuarkApiException("百度网盘登录态已失效，请重新登录。");
             if (result.Status >= 400)
@@ -737,6 +793,52 @@ namespace GeZi.Providers.Baidu
         {
             var result = await SendAsync(HttpMethod.Get, url, null, null, cancel, true).ConfigureAwait(false);
             return result.Text ?? "";
+        }
+
+        private async Task<HttpResult> GetTextWithUrlAsync(string url, CancellationToken cancel)
+        {
+            return await SendAsync(HttpMethod.Get, url, null, null, cancel, true).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// 从分享页 HTML 提取 shareid/uk：优先解析 yunData.setData 的 JSON，
+        /// 抠不到再退回旧正则（老分享页形态）。
+        /// </summary>
+        public static void ParseSharePage(string html, out string shareId, out string uk)
+        {
+            shareId = "";
+            uk = "";
+            if (string.IsNullOrEmpty(html))
+                return;
+            var m = Regex.Match(html, @"yunData\.setData\s*\(\s*(\{.*?\})\s*\)\s*;",
+                RegexOptions.Singleline);
+            if (m.Success)
+            {
+                var obj = PanJson.Deserialize(m.Groups[1].Value);
+                if (obj != null)
+                {
+                    shareId = PanJson.AsString(PanJson.Get(obj, "shareid")) ?? "";
+                    uk = PanJson.AsString(PanJson.Get(obj, "uk")) ?? "";
+                    if (string.IsNullOrEmpty(shareId))
+                    {
+                        long sid = PanJson.AsLong(PanJson.Get(obj, "shareid"));
+                        if (sid > 0) shareId = sid.ToString(CultureInfo.InvariantCulture);
+                    }
+                    if (string.IsNullOrEmpty(uk))
+                    {
+                        long u = PanJson.AsLong(PanJson.Get(obj, "uk"));
+                        if (u > 0) uk = u.ToString(CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+            if (string.IsNullOrEmpty(shareId))
+                shareId = MatchFirst(html,
+                    "\"shareid\"\\s*:\\s*\"?(\\d+)\"?",
+                    "(?<![A-Za-z0-9_])shareid\\s*[:=]\\s*\"?(\\d+)\"?");
+            if (string.IsNullOrEmpty(uk))
+                uk = MatchFirst(html,
+                    "\"uk\"\\s*:\\s*\"?(\\d+)\"?",
+                    "(?<![A-Za-z0-9_])uk\\s*[:=]\\s*\"?(\\d+)\"?");
         }
 
         private async Task<HttpResult> SendAsync(HttpMethod method, string url,
@@ -765,7 +867,7 @@ namespace GeZi.Providers.Baidu
                             : await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                         IEnumerable<string> setCookies;
                         if (resp.Headers.TryGetValues("Set-Cookie", out setCookies))
-                            CaptureRandsk(setCookies);
+                            CaptureSetCookies(setCookies);
 
                         int status = (int)resp.StatusCode;
                         string location = resp.Headers.Location == null ? "" : resp.Headers.Location.ToString();
@@ -774,31 +876,39 @@ namespace GeZi.Providers.Baidu
                             full = new Uri(new Uri(full), location).ToString();
                             continue;
                         }
-                        return new HttpResult { Status = status, Text = text ?? "", Location = location };
+                        return new HttpResult { Status = status, Text = text ?? "", Location = location, FinalUrl = full };
                     }
                 }
             }
             throw new QuarkApiException("百度网盘分享链接重定向次数过多，请重新复制链接。");
         }
 
-        private void CaptureRandsk(IEnumerable<string> setCookies)
+        /// <summary>把服务端下发的全部 Set-Cookie 合并进会话罐（重定向每跳回送最新值）。</summary>
+        private void CaptureSetCookies(IEnumerable<string> setCookies)
         {
             foreach (string header in setCookies)
             {
                 if (string.IsNullOrEmpty(header)) continue;
-                var m = Regex.Match(header, "(?:^|;)\\s*BDCLND=([^;]+)", RegexOptions.IgnoreCase);
-                if (m.Success && !string.IsNullOrEmpty(m.Groups[1].Value))
-                    _randsk = m.Groups[1].Value;
+                string first = header.Split(';')[0].Trim();
+                int eq = first.IndexOf('=');
+                if (eq <= 0) continue;
+                string name = first.Substring(0, eq).Trim();
+                string value = first.Substring(eq + 1).Trim();
+                if (name.Length == 0) continue;
+                if (value.Length == 0 || string.Equals(value, "deleted", StringComparison.OrdinalIgnoreCase))
+                    _jar.Remove(name);
+                else
+                    _jar[name] = value;
             }
+            string randsk;
+            if (_jar.TryGetValue(BaiduConstants.CookieBdclnd, out randsk))
+                _randsk = randsk;
         }
 
         private string BuildCookieHeader()
         {
-            var pairs = ParseCookiePairs(_cookie);
-            if (!string.IsNullOrEmpty(_randsk))
-                pairs[BaiduConstants.CookieBdclnd] = _randsk;
             var parts = new List<string>();
-            foreach (var kv in pairs)
+            foreach (var kv in _jar)
             {
                 if (!string.IsNullOrEmpty(kv.Key))
                     parts.Add(kv.Key + "=" + (kv.Value ?? ""));
@@ -827,7 +937,9 @@ namespace GeZi.Providers.Baidu
         private void EnsureLoggedIn()
         {
             if (!IsLoggedIn)
-                throw new QuarkApiException("百度网盘未登录，请先登录。");
+                throw new QuarkApiException(string.IsNullOrEmpty(_cookie)
+                    ? "百度网盘未登录，请先登录。"
+                    : "百度网盘登录态不完整（缺 STOKEN），请重新登录。");
         }
 
         private static void CheckErrno(object obj, string action)
@@ -1052,6 +1164,7 @@ namespace GeZi.Providers.Baidu
             public int Status;
             public string Text = "";
             public string Location = "";
+            public string FinalUrl = "";
         }
     }
 }
