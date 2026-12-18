@@ -45,6 +45,7 @@ namespace GeZi.Providers.Baidu
         private readonly string _cookie;
 
         private string _accountName = "";
+        private string _accountId = "";
         private string _avatarUrl = "";
         private string _lastError = "";
         private string _bdstoken = "";
@@ -106,6 +107,12 @@ namespace GeZi.Providers.Baidu
         public string AccountName
         {
             get { return _accountName ?? ""; }
+        }
+
+        /// <summary>百度账号稳定 id = uinfo 返回的 uk（校验登录态时捕获）。</summary>
+        public string AccountId
+        {
+            get { return _accountId ?? ""; }
         }
 
         public string AvatarUrl
@@ -186,6 +193,14 @@ namespace GeZi.Providers.Baidu
                     ?? PanJson.AsString(PanJson.Get(obj, "nickname"))
                     ?? "";
                 _accountName = string.IsNullOrWhiteSpace(nick) ? "百度网盘用户" : nick;
+                string uk = PanJson.AsString(PanJson.Get(obj, "uk")) ?? "";
+                if (string.IsNullOrEmpty(uk))
+                {
+                    long ukNum = PanJson.AsLong(PanJson.Get(obj, "uk"));
+                    if (ukNum > 0) uk = ukNum.ToString(CultureInfo.InvariantCulture);
+                }
+                if (!string.IsNullOrEmpty(uk))
+                    _accountId = uk;
                 _avatarUrl = PanJson.AsString(PanJson.Get(obj, "avatar_url")) ?? "";
                 _lastError = "";
                 return (true, _accountName);
